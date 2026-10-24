@@ -12,6 +12,14 @@ export interface MapPath {
   opacity?: number;
 }
 
+export interface MapPolygon {
+  positions: MapPosition[];
+
+  color?: string;
+  weight?: number;
+  fillOpacity?: number;
+}
+
 export interface MapRectangle {
   start: MapPosition;
   end: MapPosition;

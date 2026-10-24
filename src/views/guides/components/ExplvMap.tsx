@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { colors } from '../../../theme';
-import type { MapPath, MapRectangle } from '../../../types/explvMap';
+import type { MapPath, MapPolygon, MapRectangle } from '../../../types/explvMap';
 
 const MAP_BASE_URL = (import.meta.env.VITE_EXPLV_MAP_URL as string)
 const MAP_ORIGIN = new URL(MAP_BASE_URL).origin;
@@ -8,26 +8,18 @@ const MAP_ORIGIN = new URL(MAP_BASE_URL).origin;
 const MESSAGE_SOURCE = 'explv-map-embed';
 
 export interface ExplvMapProps {
-
   centre?: { x: number; y: number; plane?: number };
-
   regionId?: number;
-
   zoom?: number;
-
   showControls?: boolean;
   showLabels?: boolean;
-
   paths?: MapPath[];
-
   rectangles?: MapRectangle[];
-
+  polygons?: MapPolygon[];
   description?: string;
-
   title?: string;
   className?: string;
   style?: CSSProperties;
-
   height?: number | string;
   width?: number | string;
 }
@@ -40,6 +32,7 @@ export default function ExplvMap({
   showLabels = true,
   paths,
   rectangles,
+  polygons,
   description,
   title = "Explv's Map",
   className,
@@ -89,10 +82,17 @@ export default function ExplvMap({
   useEffect(() => {
     if (readySrc !== src) return;
     iframeRef.current?.contentWindow?.postMessage(
-      { source: MESSAGE_SOURCE, type: 'set-overlays', paths: paths ?? [], rectangles: rectangles ?? [], description: description ?? '' },
+      {
+        source: MESSAGE_SOURCE,
+        type: 'set-overlays',
+        paths: paths ?? [],
+        rectangles: rectangles ?? [],
+        polygons: polygons ?? [],
+        description: description ?? '',
+      },
       MAP_ORIGIN,
     );
-  }, [readySrc, src, paths, rectangles, description]);
+  }, [readySrc, src, paths, rectangles, polygons, description]);
 
   return (
     <iframe
