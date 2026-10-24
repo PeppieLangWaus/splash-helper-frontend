@@ -2,6 +2,7 @@ import GuideShell from '../components/GuideShell';
 import { gs } from '../style/guideTheme';
 import { useGuideMeta } from '../hooks/useGuideMeta';
 
+// TODO: rewrite sticky knight phases
 const phases = [
   {
     title: 'Tag the knight and take your opening tile',
@@ -40,10 +41,11 @@ const phases = [
 export default function StickyKnightGuide() {
   useGuideMeta({
     title: 'Sticky Knight Setup Guide (South Ardougne Bank) | Ardy Host',
-    description: 'How to trap a Knight of Ardougne permanently at South Ardougne bank using Entangle and dragon spear specials, so it stays splashable even with nobody actively casting.',
+    description: 'How to trap a Knight of Ardougne that moves much less at South Ardougne bank using Entangle and dragon spear specials,',
     path: '/guides/sticky-knight-setup',
   });
 
+  // TODO Write sticky knight guide
   return (
     <GuideShell>
       <div style={{ ...gs.container, padding: '2.5rem 0 4rem' }}>

@@ -10,6 +10,12 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-10-24
+### Added
+- Guides: requirement items, highlighted code block lists and a tile style for guide content.
+### Changed
+- Reworked the Normal Knight and Solo setup guides, with smaller wording updates to the Sticky Knight and Optimal setup guides.
+
 ## [0.40.0] - 2026-10-24
 ### Added
 - Explv map embed: guides can now draw filled polygon overlays on the map.

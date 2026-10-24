@@ -142,6 +142,13 @@ export const gs = {
   table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '0.85rem', marginBottom: '1.25rem' },
   th: { textAlign: 'left' as const, color: colors.text, borderBottom: `1px solid ${colors.borderStrong}`, padding: '0.5rem 0.6rem', fontFamily: fontSerif },
   td: { color: colors.textMuted, borderBottom: `1px solid ${colors.border}`, padding: '0.5rem 0.6rem', verticalAlign: 'top' as const },
+  tile: {
+    background: colors.panelHover,
+    border: `1px solid ${colors.borderStrong}`,
+    padding: '.25rem .45rem',
+    marginBottom: '.25rem',
+    fontWeight: '700'
+  },
 } as const;
 
 export function guideJsonLd(schema: object): string {

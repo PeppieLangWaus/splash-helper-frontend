@@ -3,6 +3,7 @@ import { gs } from '../style/guideTheme';
 import { useGuideMeta } from '../hooks/useGuideMeta';
 import { LinkPreview } from '../components/LinkPreview';
 import GuideFigure from '../components/GuideFigure';
+import ReqItem from '../components/ReqItem';
 import { colors } from '../../../theme';
 import { Tooltip } from 'react-tooltip';
 import GuideGearPanel from '../../../components/gearpicker/GuideGearPanel';
@@ -213,8 +214,8 @@ export default function OptimalSetupGuide() {
           <li style={gs.li}>Full Rogues' equipment</li>
           <li style={gs.li}>Shadow Veil unlocked, Lava battlestaff equipped and cosmic runes in inventory</li>
           <li style={gs.li}>A supply of Dodgy necklaces and one equipped (if you're not 95 thieving yet)</li>
-          <li style={gs.li}>Hitpoints cape and/or Regen bracelet, depending on what you're optimizing for</li>
           <li style={gs.li}>Have {mouseKeysTooltip} enabled</li>
+          <ReqItem optional>Hitpoints cape and/or Regen bracelet, depending on what you're optimizing for</ReqItem>
 
         </ul>
 

@@ -1,34 +1,146 @@
+import { useState, type ReactNode } from 'react';
+import { colors, fontSerif } from '../../../theme';
 import GuideShell from '../components/GuideShell';
+import { CodeBlockList, type CodeBlockEntry } from '../components/CodeBlockList';
 import { gs } from '../style/guideTheme';
 import { useGuideMeta } from '../hooks/useGuideMeta';
+import { LinkPreview } from '../components/LinkPreview';
+import ExplvMap from '../components/ExplvMap';
 
-const steps = [
+interface Step {
+  title: string;
+  body: ReactNode;
+}
+
+interface Variant {
+  id: string;
+  label: string;
+  requirements: ReactNode[];
+  steps: Step[];
+  tilePacks: CodeBlockEntry[];
+}
+
+const bindTilePacks = (): CodeBlockEntry[] => [
   {
-    title: 'Turn off Auto Retaliate',
-    body: 'You never need to fight the knight yourself — it\'s already stuck on the splasher. Auto Retaliate off means a stray hit from a nearby monster can\'t accidentally drag you into a fight while you\'re AFK.',
+    title: 'Numbered Tiles',
+    code: '[{"regionId":10547,"regionX":45,"regionY":52,"z":0,"color":"#FFDFDFDF","label":"1."},{"regionId":10547,"regionX":43,"regionY":52,"z":0,"color":"#FFDFDFDF","label":"2."},{"regionId":10547,"regionX":45,"regionY":51,"z":0,"color":"#FFDFDFDF","label":"3."},{"regionId":10547,"regionX":48,"regionY":50,"z":0,"color":"#FFDFDFDF","label":"4."},{"regionId":10547,"regionX":45,"regionY":34,"z":0,"color":"#FFFFFFFF","label":"Knight Spawn"},{"regionId":10547,"regionX":47,"regionY":51,"z":0,"color":"#FFFF0000","label":"Do not"},{"regionId":10547,"regionX":48,"regionY":51,"z":0,"color":"#FFFF0000","label":"stand here"}]'
   },
   {
-    title: 'Bring minimal food, nothing else',
-    body: 'A splashed knight rarely lands a hit and pickpocketing has a low max hit on failure, so a handful of food is enough for a long session. No potions, prayer, or special gear needed.',
+    title: 'Text Tiles',
+    code: '[{"regionId":10547,"regionX":45,"regionY":52,"z":0,"color":"#FFDFDFDF","label":"1. Start"},{"regionId":10547,"regionX":43,"regionY":52,"z":0,"color":"#FFDFDFDF","label":"2. Stand here"},{"regionId":10547,"regionX":45,"regionY":51,"z":0,"color":"#FFDFDFDF","label":"3. Cast bind \u0026 close door"},{"regionId":10547,"regionX":48,"regionY":50,"z":0,"color":"#FFDFDFDF","label":"4. Stand here"},{"regionId":10547,"regionX":45,"regionY":34,"z":0,"color":"#FFFFFFFF","label":"Knight Spawn"},{"regionId":10547,"regionX":47,"regionY":51,"z":0,"color":"#FFFF0000","label":"Do not"},{"regionId":10547,"regionX":48,"regionY":51,"z":0,"color":"#FFFF0000","label":"stand here"}]'
+  },
+];
+const spearTilePacks = (): CodeBlockEntry[] => [
+  {
+    title: 'Numbered Tiles',
+    code: '[{"regionId":10547,"regionX":45,"regionY":51,"z":0,"color":"#FFFFFFFF","label":"3."},{"regionId":10547,"regionX":43,"regionY":52,"z":0,"color":"#FFFFFFFF","label":"2."},{"regionId":10547,"regionX":46,"regionY":53,"z":0,"color":"#FFFFFFFF","label":"4."},{"regionId":10547,"regionX":45,"regionY":52,"z":0,"color":"#FFFFFFFF","label":"1."},{"regionId":10547,"regionX":45,"regionY":53,"z":0,"color":"#FFFFFFFF","label":"5."},{"regionId":10547,"regionX":45,"regionY":34,"z":0,"color":"#FFFFFFFF","label":"Knight Spawn"},{"regionId":10547,"regionX":47,"regionY":51,"z":0,"color":"#FFFF0000","label":"Do not"},{"regionId":10547,"regionX":48,"regionY":51,"z":0,"color":"#FFFF0000","label":"stand here"}]'
   },
   {
-    title: 'Pick a world with a stable splasher',
-    body: 'Check Ardy Host\'s live list for a world that\'s been up a while rather than one that just appeared — a longer-running splasher is less likely to log off mid-session and end your AFK run early.',
+    title: 'Text Tiles',
+    code: '[{"regionId":10547,"regionX":45,"regionY":51,"z":0,"color":"#FFFFFFFF","label":"3. Walk here>Spec knight"},{"regionId":10547,"regionX":43,"regionY":52,"z":0,"color":"#FFFFFFFF","label":"2. Walk here"},{"regionId":10547,"regionX":46,"regionY":53,"z":0,"color":"#FFFFFFFF","label":"4. Walk here>Close Door"},{"regionId":10547,"regionX":45,"regionY":52,"z":0,"color":"#FFFFFFFF","label":"1. Stand here"},{"regionId":10547,"regionX":45,"regionY":53,"z":0,"color":"#FFFFFFFF","label":"5. Walk under"},{"regionId":10547,"regionX":45,"regionY":34,"z":0,"color":"#FFFFFFFF","label":"Knight Spawn"},{"regionId":10547,"regionX":47,"regionY":51,"z":0,"color":"#FFFF0000","label":"Do not"},{"regionId":10547,"regionX":48,"regionY":51,"z":0,"color":"#FFFF0000","label":"stand here"}]'
+  },
+];
+const noreqTilePacks = (): CodeBlockEntry[] => [
+  {
+    title: 'Numbered Tiles',
+    code: '[{"regionId":10547,"regionX":45,"regionY":51,"z":0,"color":"#FFFFFFFF","label":"3."},{"regionId":10547,"regionX":43,"regionY":52,"z":0,"color":"#FFFFFFFF","label":"2."},{"regionId":10547,"regionX":46,"regionY":53,"z":0,"color":"#FFFFFFFF","label":"4."},{"regionId":10547,"regionX":45,"regionY":52,"z":0,"color":"#FFFFFFFF","label":"1."},{"regionId":10547,"regionX":45,"regionY":53,"z":0,"color":"#FFFFFFFF","label":"5."},{"regionId":10547,"regionX":45,"regionY":34,"z":0,"color":"#FFFFFFFF","label":"Knight Spawn"},{"regionId":10547,"regionX":47,"regionY":51,"z":0,"color":"#FFFF0000","label":"Do not"},{"regionId":10547,"regionX":48,"regionY":51,"z":0,"color":"#FFFF0000","label":"stand here"}]'
   },
   {
-    title: 'Set a check-in reminder',
-    body: 'Use your phone alarm, a RuneLite notification plugin, or the Splash Helper plugin\'s own idle/HP notifications to remind yourself to glance back every so often, rather than staring at the screen the whole time.',
-  },
-  {
-    title: 'Know what ends the session',
-    body: 'The two things that can interrupt a solo AFK run are the splasher logging off (the knight walks off eventually) and your own HP dropping low without you noticing. Both are covered by the check-in reminder above — nothing else to manage.',
+    title: 'Text tiles',
+    code: '[{"regionId":10547,"regionX":45,"regionY":51,"z":0,"color":"#FFFFFFFF","label":"3. Walk here"},{"regionId":10547,"regionX":43,"regionY":52,"z":0,"color":"#FFFFFFFF","label":"2. Walk here"},{"regionId":10547,"regionX":46,"regionY":53,"z":0,"color":"#FFFFFFFF","label":"4. Walk here>Close Door"},{"regionId":10547,"regionX":45,"regionY":52,"z":0,"color":"#FFFFFFFF","label":"1/3. Stand here"},{"regionId":10547,"regionX":45,"regionY":53,"z":0,"color":"#FFFFFFFF","label":"5. Walk under"},{"regionId":10547,"regionX":45,"regionY":34,"z":0,"color":"#FFFFFFFF","label":"Knight Spawn"},{"regionId":10547,"regionX":47,"regionY":51,"z":0,"color":"#FFFF0000","label":"Do not"},{"regionId":10547,"regionX":48,"regionY":51,"z":0,"color":"#FFFF0000","label":"stand here"}]'
   },
 ];
 
+const variants: Variant[] = [
+  {
+    id: 'bind',
+    label: 'Bind method',
+    requirements: [
+      <>Level 55 <strong>Thieving</strong>, or higher.</>,
+      <>Level 20 <strong>Magic</strong>, or higher.</>,
+      <>Runes for Bind ( <strong>2x</strong> nature | <strong>3x</strong> water | <strong>3x</strong> earth ).</>,
+    ],
+    steps: [
+      { title: 'Step 1', body: <>Get aggro from the knight at <span style={gs.tile}>Knight spawn</span></> },
+      { title: 'Step 2', body: <>Stand on <span style={gs.tile}>1</span> and wait for the knight to attack you.</> },
+      { title: 'Step 3', body: <>Stand on <span style={gs.tile}>2</span></> },
+      { title: 'Step 4', body: <>Stand on <span style={gs.tile}>3</span>  and cast <strong>Bind</strong> on the knight.</> },
+      { title: 'Step 5', body: <>Click the door to close it and run to <span style={gs.tile}>4</span></> },
+    ],
+    tilePacks: bindTilePacks(),
+  },
+  {
+    id: 'dspear',
+    label: 'Dragon Spear',
+    requirements: [
+      <>Level 55 <strong>Thieving</strong></>,
+      <>Level 60 <strong>Attack</strong></>,
+      <>A dragon spear</>
+    ],
+    steps: [
+      { title: 'Step 1', body: <>Get aggro from the knight at <span style={gs.tile}>Knight spawn</span></> },
+      { title: 'Step 2', body: <>Stand on <span style={gs.tile}>1</span> and wait for the knight to attack you.</> },
+      { title: 'Step 3', body: <>Stand on <span style={gs.tile}>2</span>.</> },
+      { title: 'Step 4', body: <>Stand on <span style={gs.tile}>3</span>, equip the dragon spear, activate the special attack and attack the knight.</> },
+      { title: 'Step 5', body: <>Immediately after pushing the knight, click <span style={gs.tile}>4</span> and then click the door to close it.</> },
+      { title: 'Step 6', body: <>Wait for the knight to walk to the two southern most tiles.</> },
+    ],
+    tilePacks: spearTilePacks(),
+  },
+  {
+    id: 'noreq',
+    label: 'No requirements',
+    requirements: [
+      <>Level 55 <strong>Thieving</strong>, or higher.</>,
+    ],
+    steps: [
+      { title: 'Step 1', body: <>Get aggro from the knight at <span style={gs.tile}>Knight spawn</span></> },
+      { title: 'Step 2', body: <>With the knight aggroed, stand on <span style={gs.tile}>1</span></> },
+      { title: 'Step 3', body: <>Walk to <span style={gs.tile}>2</span></> },
+      { title: 'Step 4', body: <>Walk to <span style={gs.tile}>3</span></> },
+      { title: 'Step 5', body: <>Walk under the knight on <span style={gs.tile}>4</span></> },
+      { title: 'Step 6', body: <>If the knight moves north to <span style={gs.tile}>5</span> then click <span style={gs.tile}>4</span> and immediately close the door</> },
+      { title: 'Step 7', body: <>Walk to <span style={gs.tile}>5</span> and wait for the knight to walk to the two southern most tiles in the room.</> },
+    ],
+    tilePacks: noreqTilePacks(),
+  },
+];
+
+const polyAreaPoints = [
+  { x: 2677, y: 3321 },
+  { x: 2667, y: 3321 },
+  { x: 2667, y: 3317 },
+  { x: 2670, y: 3314 },
+  { x: 2677, y: 3314 }
+]
+
+const tabStyles = {
+  list: { ...gs.row, marginBottom: '1.25rem' },
+  tab: {
+    background: colors.panel,
+    border: `1px solid ${colors.borderStrong}`,
+    borderRadius: 8,
+    padding: '0.5rem 0.95rem',
+    color: colors.textMuted,
+    fontFamily: fontSerif,
+    fontSize: '0.85rem',
+    fontWeight: 700,
+    cursor: 'pointer',
+  },
+  tabActive: {
+    background: colors.accentSoft,
+    border: `1px solid ${colors.accent}`,
+    color: colors.accentText,
+  },
+} as const;
+
 export default function SoloSetupGuide() {
+  const [activeId, setActiveId] = useState(variants[0].id);
+  const active = variants.find((v) => v.id === activeId) ?? variants[0];
+
   useGuideMeta({
     title: 'Solo / AFK Pickpocketing Setup for Ardougne Knights | Ardy Host',
-    description: 'A step-by-step guide to pickpocketing splashed Knights of Ardougne solo and AFK — minimal gear, no group needed, just a stable world and a check-in reminder.',
+    description: 'A step-by-step guide to trapping a Knight of Ardougne for pickpocketing. Great for 95+ thieving',
     path: '/guides/solo-setup',
   });
 
@@ -36,43 +148,96 @@ export default function SoloSetupGuide() {
     <GuideShell>
       <div style={{ ...gs.container, padding: '2.5rem 0 4rem' }}>
         <a href="/guides" style={gs.back}>&larr; Guides</a>
-        <h1 style={gs.heading}>Solo / AFK Pickpocketing Setup</h1>
+        <h1 style={gs.heading}>Solo Pickpocketing Setup</h1>
         <p style={gs.updated}>
-          No group, no coordination, no chat required — just you, a splashed knight, and as little
-          babysitting as possible.
+          No FC's or CC's to join, no alts needed, no complicated setup to do — just you, a knight, and thieving XP gains.
         </p>
 
         <p style={gs.intro}>
-          You don't need to know anyone, join a clan, or set anything up yourself to pickpocket a
-          splashed knight — someone else has already done the setup work. This page is the minimal
-          version: the smallest amount of preparation that lets you tab out and mostly forget about
-          it.
+          There's three ways of setting up. Of which <strong>Bind</strong> is probably the easiest, unless you're a skiller.
+          <br />
+          The Dragon Spear method is the one you're most likely to be familiar with.
+          <br />
+          Lastly there is the No Requirements setup for the skillers amongst us, but it can be a bit of a struggle to get right, as it relies on RNG.
         </p>
 
         <div style={gs.note}>
-          This is the lowest-effort path in these guides — for higher GP/hour see the{' '}
-          <a style={gs.a} href="/guides/optimal-setup">optimal setup guide</a> instead, which trades
-          some of this AFK-ness for gear and unlocks.
+          The solo setup is great for people with 95 <strong>Thieving</strong>, or higher. Or mobile players that lag at densely populated worlds
         </div>
 
-        <h2 style={gs.h2}>What you need</h2>
-        <ul style={gs.ul}>
-          <li style={gs.li}>55+ Thieving and Plague City completed — see the <a style={gs.a} href="/guides/pickpocketing">bare minimum</a>.</li>
-          <li style={gs.li}>A small stack of food.</li>
-          <li style={gs.li}>Nothing else — no group, alt account, or special gear.</li>
-        </ul>
+        <ExplvMap
+          description='Knight spawn tile and where to trap'
+          centre={{ x: 2671, y: 3309, plane: 0 }}
+          zoom={9}
+          showControls={false}
+          showLabels={false}
+          height={250}
+          width={400}
+          polygons={[{
+            positions: polyAreaPoints,
+            color: '#0011ff',
+            fillOpacity: 0.2,
+          }]}
+          rectangles={[{
+            start: { x: 2669, y: 3298 },
+            end: { x: 2669, y: 3298 },
+            color: '#2bff00',
+            fillOpacity: 0.2,
+          }]}
+        />
 
-        <h2 style={gs.h2}>How to do it</h2>
-        <div style={gs.stepList}>
-          {steps.map((s, i) => (
-            <div key={s.title} style={gs.step}>
-              <div style={gs.stepNum}>{i + 1}</div>
-              <div>
-                <div style={gs.stepTitle}>{s.title}</div>
-                <div style={gs.stepBody}>{s.body}</div>
+        <div role="tablist" aria-label="Setup variant" style={tabStyles.list}>
+          {variants.map((v) => {
+            const isActive = v.id === active.id;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                role="tab"
+                id={`tab-${v.id}`}
+                aria-selected={isActive}
+                aria-controls={`panel-${v.id}`}
+                onClick={() => setActiveId(v.id)}
+                style={isActive ? { ...tabStyles.tab, ...tabStyles.tabActive } : tabStyles.tab}
+              >
+                {v.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div role="tabpanel" id={`panel-${active.id}`} aria-labelledby={`tab-${active.id}`}>
+          <h2 style={gs.h2}>What you need</h2>
+          <ul style={gs.ul}>
+            {active.requirements.map((requirement, i) => (
+              <li key={i} style={gs.li}>{requirement}</li>
+            ))}
+          </ul>
+
+          <h2 style={gs.h2}>Step-by-step guide</h2>
+          <div style={gs.stepList}>
+            {active.steps.map((s, i) => (
+              <div key={i} style={gs.step}>
+                <div style={gs.stepNum}>{i + 1}</div>
+                <div>
+                  <div style={gs.stepTitle}>{s.title}</div>
+                  <div style={gs.stepBody}>{s.body}</div>
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
+
+          <h2 style={gs.h2}>Tile packs</h2>
+          <p>
+            To import these tiles, it's recommended to use the <LinkPreview href='https://runelite.net/plugin-hub/show/tile-packs' style={gs.a}>Tile Packs</LinkPreview> plugin. They have a great guide on how to use it and how to add custom packs.
+            <br />
+            
+          </p>
+          <div style={gs.note}>
+            You can also import markers by right-clicking the world icon on your minimap, and selecting <strong>Import Ground Markers</strong>.
+            This is however not recommended, because these tile markers can not be toggled or easily removed.
+          </div>
+          <CodeBlockList blocks={active.tilePacks} />
         </div>
 
         <h2 style={gs.h2}>Related</h2>
