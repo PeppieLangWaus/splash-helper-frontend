@@ -7,8 +7,8 @@ export const GRID_COLS = 3;
 export const GRID_ROWS = 5;
 
 export const ROW_HORIZONTAL_GAP: Partial<Record<number, number>> = {
-  3: 15,
-  5: 15
+  3: 14,
+  5: 14
 };
 
 function horizontalGapForRow(row: number): number {
@@ -68,5 +68,5 @@ export function rowCenter(row: number): number {
 
 export const TOOLBAR_BUTTON_SIZE = 48;
 
-export const EQUIPMENT_COL_GAP = '0.75rem';
+export const EQUIPMENT_COL_GAP = '0.80rem';
 export const INVENTORY_EXTRA_HEIGHT = `calc(${EQUIPMENT_COL_GAP} + ${TOOLBAR_BUTTON_SIZE}px)`;

@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.41.2] - 2026-10-24
+### Changed
+- Gear picker: nudged the equipment grid spacing and the gap above the inventory toolbar.
+
 ## [0.41.1] - 2026-10-24
 ### Changed
 - Guides: the Solo setup guide is listed under pickpocketing setup, the section labels use the accent colour, and link previews show runelite.net/plugin-hub as their link label.
