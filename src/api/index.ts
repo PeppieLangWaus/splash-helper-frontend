@@ -13,6 +13,7 @@ import type {
   PayoutTicket,
 } from '../types';
 import type { ChatChannelListing, CommunityChatConfig } from '../types/chatbox';
+import { serializeInventory } from '../types/gear';
 import type { EquipmentDataResponse, GearInventory, GearLoadout, GearLoadoutSlots, ItemListResponse } from '../types/gear';
 import type { LinkPreviewResult } from '../types/linkPreview';
 
@@ -610,7 +611,7 @@ export async function saveGearLoadout(
   const res = await fetch(`${BASE}/gear-loadouts`, {
     method: 'POST',
     headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, slots, inventory }),
+    body: JSON.stringify({ name, slots, ...serializeInventory(inventory) }),
   });
   const data = (await res.json()) as { loadout?: GearLoadout; error?: string };
   if (!res.ok) throw new Error(data.error ?? 'Failed to save loadout');
@@ -627,7 +628,7 @@ export async function updateGearLoadout(
   const res = await fetch(`${BASE}/gear-loadouts/${encodeURIComponent(slug)}`, {
     method: 'PUT',
     headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, slots, inventory }),
+    body: JSON.stringify({ name, slots, ...serializeInventory(inventory) }),
   });
   const data = (await res.json()) as { loadout?: GearLoadout; error?: string };
   if (!res.ok) throw new Error(data.error ?? 'Failed to update loadout');
@@ -656,7 +657,7 @@ export async function shareGearLoadout(slots: GearLoadoutSlots, inventory: GearI
   const res = await fetch(`${BASE}/gear-loadouts/share`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, slots, inventory }),
+    body: JSON.stringify({ name, slots, ...serializeInventory(inventory) }),
   });
   const data = (await res.json()) as { slug?: string; error?: string };
   if (!res.ok) throw new Error(data.error ?? 'Failed to share loadout');

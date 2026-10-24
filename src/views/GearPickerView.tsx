@@ -6,6 +6,7 @@ import EquipmentDisplay from '../components/gearpicker/EquipmentDisplay';
 import EquipmentSlotGrid from '../components/gearpicker/EquipmentSlotGrid';
 import InventoryGrid from '../components/gearpicker/InventoryGrid';
 import { EQUIPMENT_COL_GAP, INVENTORY_EXTRA_HEIGHT, TOOLBAR_BUTTON_SIZE } from '../components/gearpicker/gearGridLayout';
+import QuantityPrompt from '../components/gearpicker/QuantityPrompt';
 import ContextMenu from '../components/gearpicker/ContextMenu';
 import type { ContextMenuOption } from '../components/gearpicker/ContextMenu';
 import ItemPickerPanel from '../components/gearpicker/ItemPickerPanel';
@@ -40,7 +41,7 @@ import {
   VALUE_ICON,
 } from '../components/gearpicker/gearpickerAssets';
 import { loadGearPickerDraft, parseInventory, saveGearPickerDraft } from '../utils/gearPickerStorage';
-import type { EquipmentItem, EquipmentSlot, GearInventory, GearLoadout, GearLoadoutSlots, ListedItem } from '../types/gear';
+import type { EquipmentItem, EquipmentSlot, GearInventory, GearLoadout, GearLoadoutSlots, InventorySlot, ListedItem } from '../types/gear';
 import { EQUIPMENT_SLOT_LABELS, emptyInventory } from '../types/gear';
 import '../components/gearpicker/Gearpicker.css';
 import './GearPickerView.css';
@@ -187,6 +188,8 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
   const [inventory, setInventory] = useState<GearInventory>(() => (initialSlug ? emptyInventory() : loadGearPickerDraft().inventory));
   const [selectedInventorySlots, setSelectedInventorySlots] = useState<ReadonlySet<number>>(() => new Set());
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [quantityPrompt, setQuantityPrompt] = useState<{ x: number; y: number } | null>(null);
+  const closeQuantityPrompt = useCallback(() => setQuantityPrompt(null), []);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
 
   const [itemList, setItemList] = useState<ListedItem[] | null>(null);
@@ -244,7 +247,7 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
     fetchGearLoadout(initialSlug)
       .then((loadout: GearLoadout) => {
         setSlots(loadout.slots);
-        setInventory(parseInventory(loadout.inventory));
+        setInventory(parseInventory(loadout.inventory, loadout.inventoryQuantities));
         setLoadoutName(loadout.name ?? '');
         setSavedSlug(loadout.username && loadout.username === user?.username ? loadout.slug : null);
       })
@@ -260,6 +263,11 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
 
   const inventoryPickerItems = useMemo(
     () => (itemList ? withoutLowerNumberedVariants(itemList).sort((a, b) => a.name.localeCompare(b.name)) : []),
+    [itemList],
+  );
+
+  const stackableItemIds = useMemo(
+    () => new Set((itemList ?? []).filter((item) => item.stackable).map((item) => item.id)),
     [itemList],
   );
 
@@ -363,8 +371,22 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
     setFeedback(null);
   }
 
-  function setInventorySlots(indices: ReadonlySet<number>, itemId: number | null) {
-    setInventory((current) => current.map((existing, index) => (indices.has(index) ? itemId : existing)));
+  function setInventorySlots(indices: ReadonlySet<number>, item: InventorySlot | null) {
+    setInventory((current) => current.map((existing, index) => (indices.has(index) ? item : existing)));
+  }
+
+  const selectedStackableIndices = useMemo(
+    () => new Set([...selectedInventorySlots].filter((index) => {
+      const slot = inventory[index];
+      return slot !== null && stackableItemIds.has(slot.itemId);
+    })),
+    [selectedInventorySlots, inventory, stackableItemIds],
+  );
+
+  function handleSetSelectedQuantity(quantity: number) {
+    setInventory((current) =>
+      current.map((slot, index) => (slot && selectedStackableIndices.has(index) ? { ...slot, quantity } : slot)),
+    );
   }
 
   function togglePanelMode() {
@@ -383,7 +405,7 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
   }
 
   function handleSelectInventoryItem(item: ListedItem) {
-    setInventorySlots(selectedInventorySlots, item.id);
+    setInventorySlots(selectedInventorySlots, { itemId: item.id, quantity: 1 });
   }
 
   function handleClearSelectedInventorySlots() {
@@ -455,6 +477,11 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
         },
       },
       { label: 'Select all', onSelect: () => setSelectedInventorySlots(new Set(inventory.map((_, index) => index))) },
+      {
+        label: 'Set quantity',
+        disabled: selectedStackableIndices.size === 0,
+        onSelect: () => setQuantityPrompt({ x: menu.x, y: menu.y }),
+      },
       { label: 'Remove', disabled: selectedInventorySlots.size === 0, onSelect: handleClearSelectedInventorySlots },
       { label: 'Remove all', onSelect: handleClearInventory },
       { label: 'Cancel', onSelect: closeContextMenu },
@@ -579,6 +606,7 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
                   <InventoryGrid
                     inventory={inventory}
                     itemNamesById={itemNamesById}
+                    stackableItemIds={stackableItemIds}
                     selectedIndices={selectedInventorySlots}
                   extraHeight={INVENTORY_EXTRA_HEIGHT}
                     onSlotClick={handleInventorySlotClick}
@@ -754,6 +782,16 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
           y={contextMenu.y}
           options={inventoryMode ? inventoryContextMenuOptions(contextMenu) : equipmentContextMenuOptions(contextMenu)}
           onClose={closeContextMenu}
+        />
+      )}
+
+      {quantityPrompt && (
+        <QuantityPrompt
+          x={quantityPrompt.x}
+          y={quantityPrompt.y}
+          initialQuantity={inventory[[...selectedStackableIndices][0]]?.quantity ?? 1}
+          onSubmit={handleSetSelectedQuantity}
+          onClose={closeQuantityPrompt}
         />
       )}
     </div>

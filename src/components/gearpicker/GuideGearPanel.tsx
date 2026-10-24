@@ -1,20 +1,12 @@
 import GearLoadoutGuideCard from './GearLoadoutGuideCard';
 import GearInventoryGuideCard from './GearInventoryGuideCard';
-import type { GuideInventoryItem } from './GearInventoryGuideCard';
 
-type Props =
-  | {
-      mode: 'equipment';
+interface Props {
+  mode: 'equipment' | 'inventory';
+  slug: string;
+}
 
-      slug: string;
-    }
-  | {
-      mode: 'inventory';
-
-      items: ReadonlyArray<GuideInventoryItem | null>;
-    };
-
-export default function GuideGearPanel(props: Props) {
-  if (props.mode === 'equipment') return <GearLoadoutGuideCard slug={props.slug} />;
-  return <GearInventoryGuideCard items={props.items} />;
+export default function GuideGearPanel({ mode, slug }: Props) {
+  if (mode === 'equipment') return <GearLoadoutGuideCard slug={slug} />;
+  return <GearInventoryGuideCard slug={slug} />;
 }

@@ -42,6 +42,7 @@ export interface EquipmentDataResponse {
 export interface ListedItem {
   id: number;
   name: string;
+  stackable?: boolean;
 }
 
 export interface ItemListResponse {
@@ -53,10 +54,30 @@ export const INVENTORY_COLUMNS = 4;
 export const INVENTORY_ROWS = 7;
 export const INVENTORY_SLOT_COUNT = INVENTORY_COLUMNS * INVENTORY_ROWS;
 
-export type GearInventory = (number | null)[];
+export const MAX_ITEM_QUANTITY = 2_147_483_647;
+
+export interface InventorySlot {
+  itemId: number;
+  quantity: number;
+}
+
+export type GearInventory = (InventorySlot | null)[];
 
 export function emptyInventory(): GearInventory {
   return Array.from({ length: INVENTORY_SLOT_COUNT }, () => null);
+}
+
+/** Wire/storage shape: parallel arrays, so loadouts saved before quantities existed stay valid. */
+export interface SerializedInventory {
+  inventory: (number | null)[];
+  inventoryQuantities: number[];
+}
+
+export function serializeInventory(inventory: GearInventory): SerializedInventory {
+  return {
+    inventory: inventory.map((slot) => slot?.itemId ?? null),
+    inventoryQuantities: inventory.map((slot) => slot?.quantity ?? 1),
+  };
 }
 
 export type GearLoadoutSlots = Partial<Record<EquipmentSlot, number>>;
@@ -86,7 +107,8 @@ export interface GearLoadout {
   username?: string;
   name?: string;
   slots: GearLoadoutSlots;
-  inventory?: GearInventory;
+  inventory?: (number | null)[];
+  inventoryQuantities?: number[];
   createdAt: string;
   updatedAt: string;
 }

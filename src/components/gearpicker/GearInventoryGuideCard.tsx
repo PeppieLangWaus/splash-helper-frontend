@@ -1,34 +1,48 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import OSRSPanel from '../osrs/OSRSPanel';
 import InventoryGrid from './InventoryGrid';
+import GuideGearStatus from './GuideGearStatus';
+import { useGuideLoadout } from './useGuideLoadout';
+import { fetchItemList } from '../../api';
 import { PANEL_ASSETS_STONE } from './gearpickerAssets';
-import { INVENTORY_SLOT_COUNT, emptyInventory } from '../../types/gear';
+import { parseInventory } from '../../utils/gearPickerStorage';
+import type { ListedItem } from '../../types/gear';
 import './Gearpicker.css';
 
-export interface GuideInventoryItem {
-  id: number;
-
-  name: string;
-}
-
 interface Props {
-
-  items: ReadonlyArray<GuideInventoryItem | null>;
+  slug: string;
 }
 
-export default function GearInventoryGuideCard({ items }: Props) {
-  const { inventory, itemNamesById } = useMemo(() => {
-    const layout = emptyInventory();
-    const names = new Map<number, string>();
-    items.slice(0, INVENTORY_SLOT_COUNT).forEach((item, index) => {
-      if (!item) return;
-      layout[index] = item.id;
-      names.set(item.id, item.name);
-    });
-    return { inventory: layout, itemNamesById: names };
-  }, [items]);
+export default function GearInventoryGuideCard({ slug }: Props) {
+  const { loadout, error: loadoutError } = useGuideLoadout(slug);
+  const [itemList, setItemList] = useState<ListedItem[]>([]);
+  const [itemListError, setItemListError] = useState<string | null>(null);
 
-  const body = <InventoryGrid inventory={inventory} itemNamesById={itemNamesById} />;
+  useEffect(() => {
+    let cancelled = false;
+    fetchItemList()
+      .then((data) => {
+        if (!cancelled) setItemList(data.items);
+      })
+      .catch((err) => {
+        if (!cancelled) setItemListError(err instanceof Error ? err.message : 'Failed to load setup');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const itemNamesById = useMemo(() => new Map(itemList.map((item) => [item.id, item.name])), [itemList]);
+  const stackableItemIds = useMemo(() => new Set(itemList.filter((item) => item.stackable).map((item) => item.id)), [itemList]);
+  const inventory = useMemo(() => parseInventory(loadout?.inventory, loadout?.inventoryQuantities), [loadout]);
+
+  const error = loadoutError ?? itemListError;
+  const body =
+    loadout && !error ? (
+      <InventoryGrid inventory={inventory} itemNamesById={itemNamesById} stackableItemIds={stackableItemIds} />
+    ) : (
+      <GuideGearStatus error={error} />
+    );
 
   return <OSRSPanel assets={PANEL_ASSETS_STONE} borderType="stone" type="side" width={240} content={body} />;
 }

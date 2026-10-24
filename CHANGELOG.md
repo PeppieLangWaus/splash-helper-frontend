@@ -10,6 +10,13 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-10-24
+### Added
+- Gear picker: stackable items in the inventory now have a quantity (default 1), shown in the OSRS style — yellow up to 99999, white as `100K`, green as `10M` — and set from the right-click "Set quantity" option (accepts `500`, `10k`, `2.5m`). Non-stackable items show no number.
+- Quantities are saved and shared with the loadout and restored when it is opened.
+### Changed
+- Guide gear panels now load the equipment and inventory from a saved loadout slug, including the inventory's quantities, instead of a hard-coded item list.
+
 ## [0.38.0] - 2026-10-23
 ### Added
 - Gear picker: sharing while signed in now creates the loadout once, moves the URL to its `/gear/<slug>`, and replaces the Share button with a Save button that updates that same loadout.

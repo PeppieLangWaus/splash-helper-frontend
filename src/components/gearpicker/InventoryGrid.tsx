@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { itemIconUrl } from '../chatbox/utils/itemIcons';
+import ItemQuantity from './ItemQuantity';
 import { useHoverTooltip } from './useHoverTooltip';
 import { GRID_HEIGHT, GRID_WIDTH } from './gearGridLayout';
 import { INVENTORY_COLUMNS, INVENTORY_ROWS } from '../../types/gear';
@@ -23,6 +24,7 @@ function StaticInventorySlot({ itemName, children }: { itemName?: string; childr
 interface Props {
   inventory: GearInventory;
   itemNamesById: Map<number, string>;
+  stackableItemIds: ReadonlySet<number>;
   selectedIndices?: ReadonlySet<number>;
 
   extraHeight?: string;
@@ -30,17 +32,22 @@ interface Props {
   onSlotClick?: (index: number, additive: boolean) => void;
 }
 
-export default function InventoryGrid({ inventory, itemNamesById, selectedIndices, extraHeight = '0px', onSlotClick }: Props) {
+export default function InventoryGrid({ inventory, itemNamesById, stackableItemIds, selectedIndices, extraHeight = '0px', onSlotClick }: Props) {
   const wrapStyle: CSSProperties = { aspectRatio: `${GRID_WIDTH} / ${GRID_HEIGHT}`, marginBottom: extraHeight };
   const gridStyle: CSSProperties = { ...gridTemplateStyle, bottom: `calc(-1 * ${extraHeight})` };
   return (
     <div className="inventory-grid-wrap" style={wrapStyle}>
       <div className="inventory-grid" style={gridStyle}>
-        {inventory.map((itemId, index) => {
-          const itemName = itemId !== null ? itemNamesById.get(itemId) ?? `Item ${itemId}` : undefined;
+        {inventory.map((slot, index) => {
+          const itemName = slot ? itemNamesById.get(slot.itemId) ?? `Item ${slot.itemId}` : undefined;
           const label = `Inventory slot ${index + 1}`;
           const title = itemName ?? label;
-          const icon = itemId !== null && <img src={itemIconUrl(itemId)} alt="" className="inventory-slot__icon" />;
+          const icon = slot && (
+            <>
+              <img src={itemIconUrl(slot.itemId)} alt="" className="inventory-slot__icon" />
+              {stackableItemIds.has(slot.itemId) && <ItemQuantity quantity={slot.quantity} />}
+            </>
+          );
 
           if (!onSlotClick) {
             return <StaticInventorySlot key={index} itemName={itemName}>{icon}</StaticInventorySlot>;
