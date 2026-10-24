@@ -6,8 +6,15 @@ import { CodeBlockList, type CodeBlockEntry } from '../components/CodeBlockList'
 import { LinkPreview } from '../components/LinkPreview';
 import GuideGearPanel from '../../../components/gearpicker/GuideGearPanel';
 import ExplvMap from '../components/ExplvMap';
+import GuideFigure from '../components/GuideFigure';
+import type { CSSProperties } from 'react';
 
 const GEAR_SLUG = '4mTwZBoz';
+
+const spearTilesStyle: CSSProperties = {
+  display: 'flex',
+  justifyContent: 'space-between',
+}
 
 const pathPoints = [
   { x: 2653, y: 3302 }, { x: 2653, y: 3302 } ,{ x: 2653, y: 3304 },
@@ -37,13 +44,31 @@ const steps = [
         height={200}
         width={400}
         paths={[{ positions: pathPoints, color: '#8b1019', opacity: 1, weight: 5}]}
-        description='Where to go from Ardougne Teleport'
+        description='Where to go from Knight Spawn'
       />
     </>,
   },
   {
     title: 'Push knight into corner',
-    body: '',
+    body: <>
+    <div style={spearTilesStyle}>
+      <div style={{width: '100%'}}>
+        <ol style={gs.ol}>
+          <li style={gs.li}><strong>Splash</strong> the knight and stand on <span style={gs.tile}>1.</span></li>
+          <li style={gs.li}>Once knight is next to you, <strong>walk</strong> to <span style={gs.tile}>2.</span></li>
+          <li style={gs.li}><strong>Spec</strong> knight with the spear and move to <span style={gs.tile}>3.</span></li>
+          <li style={gs.li}>On <span style={gs.tile}>3.</span> splash knight again.</li>
+        </ol>
+      </div>
+      <div style={{width: '40%'}}>  
+        <GuideFigure 
+          src='/assets/images/guides/normal/speartiles.png'
+          alt='Dragon spear tiles'
+          width={300}
+          />
+      </div>
+    </div>
+    </>,
   },
 ];
 
@@ -63,7 +88,6 @@ export default function NormalKnightGuide() {
     path: '/guides/normal-knight-setup',
   });
 
-  // TODO: Write normal knight setup
   return (
     <GuideShell>
       <div style={{ ...gs.container, padding: '2.5rem 0 4rem' }}>
@@ -113,24 +137,29 @@ export default function NormalKnightGuide() {
 
         <h2 style={gs.h2}>Keeping it going</h2>
         <p style={gs.p}>
-          The Splash Helper plugin's combat idle timer is built for exactly this — it counts down
-          from the moment you attack the knight and warns you before the fight could time out, so
-          you don't come back from an AFK break to find it's wandered off. See the{' '}
-          <a style={gs.a} href="/guides/splash-helper-plugin">plugin guide</a> to set it up.
+          To keep splashing you need to do a few things. The first is resetting the combat idle timer every 20 minutes, 
+          otherwise you stop splashing. You can do this by right clicking anywhere in the splashers' game client. <br />
         </p>
         <p style={gs.p}>
-          If you'd rather skip finding your own spot entirely, you don't have to set anything up —{' '}
-          <a style={gs.a} href="/">check Ardy Host's live list</a> for a knight someone else is
-          already splashing and just start pickpocketing.
+          The second is getting the knight back into the corner when he escapes. To do this follow <strong>Step 3</strong>. <br />
+        </p>
+        <p style={gs.p}>
+          The last thing is the 6 hour logout timer. If you have an alt with some splash gear, you can get around this. <br />
+          With your alt standing on the same tile as the splasher, stop attacking on the account that is currently splashing 
+          and immediately start clicking the knight with your alt account. 8 ticks (3.2 seconds) later it should start splashing.  <br />
+          After this you can relog on the splasher and do the same process again to get aggro back.
+        </p>
+
+        <p style={gs.note}>
+          If you don't have an alt, you could also just relog when you're about to hit the timer. Then when you get back, wait for
+          the knight to despawn and lure the one that spawns back to the bank. It despawns 5 minutes after your last splash, <br />
+          or the knight's last movement.
         </p>
 
         <h2 style={gs.h2}>Letting others pickpocket while you splash</h2>
         <p style={gs.p}>
-          Once your knight is stuck and splashing, you're not losing anything by letting thieves
-          pickpocket it — you still get full Magic XP either way. If you want your world to show up
-          on Ardy Host's live list automatically, turn on the{' '}
-          <a style={gs.a} href="/guides/splash-helper-plugin">Splash Helper plugin's</a> Server Sync
-          option.
+          Once your knight is in place, and you'd like some company, you can join the <strong>Thievinghost</strong> Chat-channel <br /> where you can call out your world.
+          Try to announce the world once, and then anytime someone asks for a world. 
         </p>
 
         <h2 style={gs.h2}>Tile packs</h2>

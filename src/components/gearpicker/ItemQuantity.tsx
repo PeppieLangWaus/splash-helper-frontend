@@ -1,7 +1,7 @@
 import PixelText from '../PixelText';
 import { formatItemQuantity } from '../../utils/itemQuantity';
 
-const QUANTITY_FONT_SIZE_PX = 16;
+const QUANTITY_FONT_SIZE_PX = 14;
 
 export default function ItemQuantity({ quantity }: { quantity: number }) {
   const { text, color } = formatItemQuantity(quantity);
