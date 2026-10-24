@@ -134,7 +134,7 @@ function LinkPreviewContent({
           </div>
           {description && <div className="link-preview-extract">{description}</div>}
           <div className="link-preview-site">
-            <a href={href} target='_blank' rel='noreferrer' className='link-preview-url'>oldschool.runescape.wiki</a>
+            <a href={href} target='_blank' rel='noreferrer' className='link-preview-url'>runelite.net/plugin-hub</a>
           </div>
         </div>
         {iconUrl && <img className="link-preview-thumb link-preview-thumb-round plugin-hub-preview" src={iconUrl} alt="" />}

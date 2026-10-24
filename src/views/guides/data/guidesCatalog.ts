@@ -34,6 +34,12 @@ export const pickpocketSetup: Guide[] = [
     desc: 'Pickpocketing a splashed knight from OSRS Mobile — finding a world, tap technique, and keeping your screen awake.',
     meta: 'Setup guide · OSRS Mobile',
   },
+  {
+    href: '/guides/solo-setup',
+    title: 'Solo pickpocketing setup',
+    desc: 'The lowest-effort path: minimal gear, no group needed, just a stable world and a check-in reminder.',
+    meta: 'Setup guide · no group required',
+  },
 ];
 
 export const knightSetup: Guide[] = [
@@ -48,12 +54,6 @@ export const knightSetup: Guide[] = [
     title: 'Sticky knight setup',
     desc: 'The advanced Entangle + dragon spear method for trapping a knight that moves much less.',
     meta: 'Setup guide · needs an alt account',
-  },
-  {
-    href: '/guides/solo-setup',
-    title: 'Solo pickpocketing setup',
-    desc: 'The lowest-effort path: minimal gear, no group needed, just a stable world and a check-in reminder.',
-    meta: 'Setup guide · no group required',
   },
 ];
 

@@ -5,7 +5,7 @@ import { guides, type Guide} from '../data/guidesCatalog';
 
 const s = {
   ...gs,
-  sectionLabel: { color: colors.textFaint, fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' as const, letterSpacing: '0.06em', margin: '2rem 0 0.75rem' },
+  sectionLabel: { color: colors.accentText, fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' as const, letterSpacing: '0.06em', margin: '2rem 0 0.75rem' },
   grid: { display: 'flex', flexDirection: 'column' as const, gap: '0.75rem' },
   card: {
     display: 'block',

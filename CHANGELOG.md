@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-10-24
+### Changed
+- Guides: the Solo setup guide is listed under pickpocketing setup, the section labels use the accent colour, and link previews show runelite.net/plugin-hub as their link label.
+
 ## [0.41.0] - 2026-10-24
 ### Added
 - Guides: requirement items, highlighted code block lists and a tile style for guide content.
