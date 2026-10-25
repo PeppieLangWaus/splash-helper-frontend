@@ -40,6 +40,7 @@ export interface SimulationView {
   showAggressionRange: boolean;
   selectedPlayerId: number | null;
   wallPreview: WallEdge[];
+  targetTile: Tile | null;
   viewport: WorldViewport;
   zoom: number;
 }
@@ -118,6 +119,7 @@ export function drawSimulation(ctx: CanvasRenderingContext2D, view: SimulationVi
     drawCombatIntent(ctx, simulation, npc);
   }
 
+  if (view.targetTile) drawTargetMarker(ctx, view.targetTile);
   drawPlayers(ctx, view);
   for (const npc of simulation.npcs) drawNpc(ctx, simulation, npc);
 }
@@ -357,6 +359,20 @@ function drawPlannedPath(
     ctx.lineTo(endX - 4, endY + 4);
     ctx.stroke();
   }
+}
+
+function drawTargetMarker(ctx: CanvasRenderingContext2D, tile: Tile): void {
+  const [x, y] = geometry.centre(tile);
+  const radius = CELL_SIZE * 0.42;
+  ctx.strokeStyle = colors.successText;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.moveTo(x - radius - 3, y);
+  ctx.lineTo(x + radius + 3, y);
+  ctx.moveTo(x, y - radius - 3);
+  ctx.lineTo(x, y + radius + 3);
+  ctx.stroke();
 }
 
 function drawPlayers(ctx: CanvasRenderingContext2D, view: SimulationView): void {

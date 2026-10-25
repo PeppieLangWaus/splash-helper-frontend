@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { runBatch } from '../../simulator/batch';
-import type { BatchResult } from '../../simulator/batch';
+import type { BatchResult, TickSummary } from '../../simulator/batch';
 import { DEFAULT_WALK_RULES, SERVER_TICK_MS } from '../../simulator/rules';
 import { advanceTick, createSimulation, isNpcDespawned, isNpcInCombat, sendPlayerTo, setAttacksPaused } from '../../simulator/simulation';
 import type { NpcState, SimulationSetup, SimulationState } from '../../simulator/simulation';
@@ -10,6 +10,7 @@ import type { Tile } from '../../simulator/tile';
 import { colors } from '../../theme';
 import BottomBar from './BottomBar';
 import type { Camera } from './camera';
+import { tileKey } from '../../simulator/grid';
 import type { WallEdge } from '../../simulator/grid';
 import { applyEditorTool, withWalls } from './editorTools';
 import type { EditorTool } from './editorTools';
@@ -81,6 +82,58 @@ function Hint({ children }: { children: ReactNode }) {
   return <span style={{ color: colors.textFaint, fontSize: '0.78rem', lineHeight: 1.5 }}>{children}</span>;
 }
 
+interface HeatmapStatsProps {
+  heatmap: BatchResult;
+  targetTile: Tile | null;
+  showHeatmap: boolean;
+  onShowHeatmapChange: (show: boolean) => void;
+}
+
+function HeatmapStats({ heatmap, targetTile, showHeatmap, onShowHeatmapChange }: HeatmapStatsProps) {
+  const { target, mostVisited } = heatmap;
+  const ticksEach = Math.round(heatmap.ticksSimulated / Math.max(1, heatmap.runs));
+  const targetIsStale = target && (!targetTile || !sameTile(target.tile, targetTile));
+  return (
+    <>
+      <Checkbox label="Show heatmap" checked={showHeatmap} onChange={onShowHeatmapChange} />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <div style={{ height: 8, borderRadius: 4, background: 'linear-gradient(to right, rgba(251,146,60,0.15), rgba(251,146,60,0.9))' }} />
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: colors.textFaint }}>
+          <span>rarely visited</span>
+          <span>{mostVisited ? `most visited: ${formatPercent(mostVisited.visits, heatmap.totalVisits)} of time` : ''}</span>
+        </div>
+      </div>
+      <StatRow label="Runs × ticks" value={`${heatmap.runs.toLocaleString()} × ${ticksEach.toLocaleString()}`} />
+      <StatRow label="Different tiles used" value={heatmap.distinctTiles.toLocaleString()} />
+      <StatRow
+        label="Most visited tile"
+        value={mostVisited ? `(${mostVisited.tile.x}, ${mostVisited.tile.y}) · ${formatPercent(mostVisited.visits, heatmap.totalVisits)}` : '–'}
+      />
+      <StatRow label="Farthest from spawn" value={`${heatmap.maxDistanceFromSpawn} tiles`} />
+      <StatRow label="Ticks spent blocked" value={formatPercent(heatmap.blockedTicks, heatmap.ticksSimulated)} />
+      <StatRow label="Time in combat" value={formatPercent(heatmap.combatTicks, heatmap.totalVisits)} />
+      <StatRow label="Runs with a despawn" value={`${heatmap.runsWithDespawn.toLocaleString()} (${formatPercent(heatmap.runsWithDespawn, heatmap.runs)})`} />
+      <StatRow label="Despawns in total" value={heatmap.despawns.toLocaleString()} />
+      <StatRow label="Time to first despawn" value={describeTickSummary(heatmap.firstDespawn)} />
+      {target && (
+        <>
+          <StatRow label={`Target (${target.tile.x}, ${target.tile.y}) reached`} value={`${formatPercent(target.runsReached, heatmap.runs)} of runs`} />
+          <StatRow label="Time to first reach" value={describeTickSummary(target.firstArrival)} />
+          {target.firstArrival && <StatRow label="90% of runs reached it within" value={formatDuration(target.firstArrival.p90)} />}
+          {targetIsStale && <Hint>The target tile has changed since this run; run again to update these numbers.</Hint>}
+        </>
+      )}
+    </>
+  );
+}
+
+function describeHoveredTile(tile: Tile, heatmap: BatchResult | null): string {
+  const coordinates = `Tile (${tile.x}, ${tile.y})`;
+  if (!heatmap) return coordinates;
+  const visits = heatmap.visits.get(tileKey(tile)) ?? 0;
+  return `${coordinates}: ${visits.toLocaleString()} visits, ${formatPercent(visits, heatmap.totalVisits)} of time`;
+}
+
 function describeCombat(simulation: SimulationState, npc: NpcState): string {
   if (isNpcDespawned(npc)) return 'Despawned';
   if (isNpcInCombat(simulation, npc)) return npc.combatMode === 'none' ? 'In combat' : `In combat, ${npc.combatMode}`;
@@ -93,6 +146,15 @@ function formatTile(tile: Tile): string {
 
 function formatPercent(part: number, whole: number): string {
   return whole === 0 ? '–' : `${((part / whole) * 100).toFixed(1)}%`;
+}
+
+function formatDuration(ticks: number): string {
+  const seconds = (ticks * SERVER_TICK_MS) / 1000;
+  return seconds < 120 ? `${seconds.toFixed(1)} s` : `${(seconds / 60).toFixed(1)} min`;
+}
+
+function describeTickSummary(summary: TickSummary | null): string {
+  return summary ? `median ${formatDuration(summary.median)}, mean ${formatDuration(summary.mean)}` : '–';
 }
 
 export default function NpcWalkSimulatorView() {
@@ -118,6 +180,8 @@ export default function NpcWalkSimulatorView() {
   const [batchRuns, setBatchRuns] = useState(200);
   const [batchTicks, setBatchTicks] = useState(1000);
   const [wallPreview, setWallPreview] = useState<WallEdge[]>([]);
+  const [targetTile, setTargetTile] = useState<Tile | null>(null);
+  const [hoverTile, setHoverTile] = useState<Tile | null>(null);
   const [openPanels, setOpenPanels] = useState<ReadonlySet<PanelId>>(new Set());
 
   const rules = { ...DEFAULT_WALK_RULES, ...setup.rules };
@@ -162,6 +226,11 @@ export default function NpcWalkSimulatorView() {
   function handlePointerTarget(target: PointerTarget, isDragContinuation: boolean, isEraseModifier: boolean) {
     const { tile } = target;
     const activeTool: EditorTool = isEraseModifier ? 'erase' : tool;
+    if (activeTool === 'target') {
+      if (!isDragContinuation) setTargetTile(tile);
+      return;
+    }
+    if (activeTool === 'erase' && targetTile && sameTile(targetTile, tile)) setTargetTile(null);
     if (activeTool === 'move-player') {
       if (isDragContinuation) return;
       const playerHere = simulation.players.find((player) => sameTile(player.tile, tile));
@@ -190,7 +259,7 @@ export default function NpcWalkSimulatorView() {
   function runHeatmap() {
     const runs = Math.max(1, Math.min(batchRuns, 5000));
     const ticksPerRun = Math.max(1, Math.min(batchTicks, Math.floor(MAX_BATCH_TICKS / runs)));
-    setHeatmap(runBatch(setup, { runs, ticksPerRun, seed }));
+    setHeatmap(runBatch(setup, { runs, ticksPerRun, seed, targetTile }));
     setShowHeatmap(true);
     setIsPlaying(false);
   }
@@ -252,15 +321,12 @@ export default function NpcWalkSimulatorView() {
             Run
           </button>
         </div>
-        {heatmap && (
-          <>
-            <Checkbox label="Show heatmap" checked={showHeatmap} onChange={setShowHeatmap} />
-            <StatRow label="Ticks simulated" value={heatmap.ticksSimulated.toLocaleString()} />
-            <StatRow label="Ticks spent blocked" value={formatPercent(heatmap.blockedTicks, heatmap.ticksSimulated)} />
-            <StatRow label="Despawns" value={heatmap.despawns.toLocaleString()} />
-            <StatRow label="Farthest from spawn" value={`${heatmap.maxDistanceFromSpawn} tiles`} />
-          </>
-        )}
+        <Hint>
+          {targetTile
+            ? `Target tile (${targetTile.x}, ${targetTile.y}) is set; run again to measure how long the NPC takes to reach it.`
+            : 'Pick the Target tile tool and click a tile to measure how long the NPC takes to reach it.'}
+        </Hint>
+        {heatmap && <HeatmapStats heatmap={heatmap} targetTile={targetTile} showHeatmap={showHeatmap} onShowHeatmapChange={setShowHeatmap} />}
       </>
     ),
     log: (
@@ -292,6 +358,7 @@ export default function NpcWalkSimulatorView() {
         camera={camera}
         onCameraChange={setCamera}
         onPointerTarget={handlePointerTarget}
+        onHoverTile={(tile) => setHoverTile((previous) => (previous && tile && sameTile(previous, tile) ? previous : tile))}
         isWallTool={tool === 'wall'}
         onWallPreview={setWallPreview}
         onWallCommit={commitWalls}
@@ -306,6 +373,7 @@ export default function NpcWalkSimulatorView() {
           showAggressionRange,
           selectedPlayerId,
           wallPreview,
+          targetTile,
         }}
       />
 
@@ -319,7 +387,10 @@ export default function NpcWalkSimulatorView() {
           pointerEvents: 'none',
         }}
       >
-        <Hint>Scroll to zoom · right or middle drag, or Space + drag, to pan · Ctrl + click erases</Hint>
+        <Hint>
+          Scroll to zoom · right or middle drag, or Space + drag, to pan · Ctrl + click erases
+          {hoverTile ? ` · ${describeHoveredTile(hoverTile, heatmap)}` : ''}
+        </Hint>
       </div>
 
       <div style={{ position: 'absolute', top: 12, right: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>

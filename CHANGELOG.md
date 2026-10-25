@@ -10,6 +10,12 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-10-25
+### Added
+- NPC walk simulator: a Target tile tool marks a tile, and a heatmap run reports how often the NPC reaches it and how long it takes (median, mean and 90th percentile).
+- NPC walk simulator: heatmap runs now also report the tiles used, the most visited tile and its share of time, time spent in combat, runs that despawn and the time to the first despawn, with a legend for the heatmap colours.
+- NPC walk simulator: the tile under the pointer is shown above the bottom bar, with its visit count and share of time after a heatmap run.
+
 ## [0.44.0] - 2026-10-25
 ### Added
 - NPC walk simulator: the grid is now infinite, so you can draw and zoom out in any direction. Only the area around the NPC's ranges and the things you place is simulated.

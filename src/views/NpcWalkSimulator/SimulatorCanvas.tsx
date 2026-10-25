@@ -3,6 +3,7 @@ import type { PointerEvent } from 'react';
 import { fitCamera, screenToWorld, zoomCameraAt, zoomLimits } from './camera';
 import type { Camera } from './camera';
 import type { WallEdge } from '../../simulator/grid';
+import type { Tile } from '../../simulator/tile';
 import { CELL_SIZE, drawSimulation } from './drawSimulation';
 import type { SimulationView } from './drawSimulation';
 import { focusTileBounds } from './focusRegion';
@@ -24,6 +25,7 @@ interface Props {
   camera: Camera | null;
   onCameraChange: (camera: Camera | null) => void;
   onPointerTarget: (target: PointerTarget, isDragContinuation: boolean, isEraseModifier: boolean) => void;
+  onHoverTile: (tile: Tile | null) => void;
   isWallTool: boolean;
   onWallPreview: (edges: WallEdge[]) => void;
   onWallCommit: (edges: WallEdge[]) => void;
@@ -51,6 +53,7 @@ export default function SimulatorCanvas({
   camera: cameraOverride,
   onCameraChange,
   onPointerTarget,
+  onHoverTile,
   isWallTool,
   onWallPreview,
   onWallCommit,
@@ -201,6 +204,7 @@ export default function SimulatorCanvas({
   }
 
   function handlePointerMove(event: PointerEvent<HTMLCanvasElement>) {
+    onHoverTile(targetUnderPointer(event).tile);
     const pan = panDragRef.current;
     if (pan) {
       onCameraChange({
@@ -251,6 +255,7 @@ export default function SimulatorCanvas({
           onWallPreview([]);
           stopDragging();
         }}
+        onPointerLeave={() => onHoverTile(null)}
         onContextMenu={(event) => event.preventDefault()}
         style={{ display: 'block', width: '100%', height: '100%', cursor, touchAction: 'none' }}
       />

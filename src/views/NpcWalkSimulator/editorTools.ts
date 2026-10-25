@@ -5,7 +5,16 @@ import { sameTile } from '../../simulator/tile';
 import type { Tile } from '../../simulator/tile';
 import type { PointerTarget } from './pointerTarget';
 
-export type EditorTool = 'wall' | 'obstacle' | 'npc' | 'regular-player' | 'splasher' | 'blocker' | 'erase' | 'move-player';
+export type EditorTool =
+  | 'wall'
+  | 'obstacle'
+  | 'npc'
+  | 'regular-player'
+  | 'splasher'
+  | 'blocker'
+  | 'target'
+  | 'erase'
+  | 'move-player';
 
 export const EDITOR_TOOLS: ReadonlyArray<{ tool: EditorTool; label: string }> = [
   { tool: 'wall', label: 'Wall' },
@@ -14,6 +23,7 @@ export const EDITOR_TOOLS: ReadonlyArray<{ tool: EditorTool; label: string }> = 
   { tool: 'regular-player', label: 'Player' },
   { tool: 'splasher', label: 'Splasher' },
   { tool: 'blocker', label: 'Blocker' },
+  { tool: 'target', label: 'Target tile' },
   { tool: 'move-player', label: 'Move player' },
   { tool: 'erase', label: 'Erase' },
 ];
@@ -91,6 +101,7 @@ export function applyEditorTool(setup: SimulationSetup, tool: EditorTool, target
       return withErasedTile(setup, tile);
     }
     case 'move-player':
+    case 'target':
       return setup;
   }
 }
