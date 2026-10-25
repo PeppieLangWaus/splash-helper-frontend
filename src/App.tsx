@@ -15,6 +15,7 @@ import DiscordBotView from './views/DiscordBotView';
 import TermsOfServiceView from './views/TermsOfServiceView';
 import PrivacyPolicyView from './views/PrivacyPolicyView';
 import GearPickerView from './views/GearPickerView';
+import NpcWalkSimulatorView from './views/NpcWalkSimulator/NpcWalkSimulatorView';
 import GuidesView from './views/guides/content/GuidesView';
 import NormalKnightGuide from './views/guides/content/NormalKnightGuide';
 import StickyKnightGuide from './views/guides/content/StickyKnightGuide';
@@ -39,7 +40,8 @@ type View =
   | { name: 'bot' }
   | { name: 'dev' }
   | { name: 'gear' }
-  | { name: 'gear-shared'; slug: string };
+  | { name: 'gear-shared'; slug: string }
+  | { name: 'npc-walk' };
 
 function viewToPath(view: View): string {
   switch (view.name) {
@@ -54,6 +56,7 @@ function viewToPath(view: View): string {
     case 'dev': return '/dev';
     case 'gear': return '/gear';
     case 'gear-shared': return `/gear/${encodeURIComponent(view.slug)}`;
+    case 'npc-walk': return '/tools/npc-walk';
   }
 }
 
@@ -73,6 +76,7 @@ function pathToView(pathname: string): View {
     case '/bot': return { name: 'bot' };
     case '/dev': return { name: 'dev' };
     case '/gear': return { name: 'gear' };
+    case '/tools/npc-walk': return { name: 'npc-walk' };
     default: return { name: 'active' };
   }
 }
@@ -302,6 +306,13 @@ function AppInner() {
           >
             Gear Picker
           </button>
+          <button
+            style={nav.btn(view.name === 'npc-walk')}
+            onClick={() => navigate({ name: 'npc-walk' })}
+            type="button"
+          >
+            NPC Walk
+          </button>
           {user && (
             <button
               style={nav.btn(view.name === 'user')}
@@ -404,6 +415,7 @@ function AppInner() {
       {view.name === 'dev' && <DevSessionsPanel />}
       {view.name === 'gear' && <GearPickerView />}
       {view.name === 'gear-shared' && <GearPickerView initialSlug={view.slug} readOnly />}
+      {view.name === 'npc-walk' && <NpcWalkSimulatorView />}
     </div>
   );
 }

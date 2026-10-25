@@ -10,6 +10,12 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-10-25
+### Added
+- NPC random walk simulator at /tools/npc-walk (NPC Walk in the nav): place an NPC, walls between tiles, obstacles, players, blockers and splashers on a resizable grid, then step or play the walk tick by tick.
+- The simulator follows the documented rules: wandering inside the wander range, tile blocking by players and NPCs, stuck NPCs despawning and respawning, splashers needing line of sight, and NPCs chasing or retreating from attackers depending on the aggression range.
+- Simulator heatmap runs simulate thousands of ticks and report time spent blocked, despawns and the farthest distance from spawn.
+
 ## [0.42.0] - 2026-10-25
 ### Added
 - Gear picker: admins can assign a saved loadout to a guide (Normal Knight, Optimal setup) or unassign it.
