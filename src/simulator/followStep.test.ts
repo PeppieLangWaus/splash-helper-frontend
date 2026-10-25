@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { nextFollowStep, predictPath } from './followStep';
 import { createGrid } from './grid';
 
-const openGrid = (blockedTiles: Array<{ x: number; y: number }> = []) => createGrid(10, 10, blockedTiles);
+const openGrid = (blockedTiles: Array<{ x: number; y: number }> = []) => createGrid(blockedTiles);
 
 describe('nextFollowStep', () => {
   it('reports arrival when already on the target', () => {
@@ -66,7 +66,7 @@ describe('nextFollowStep', () => {
 });
 
 describe('edge walls', () => {
-  const gridWith = (...walls: Array<{ x: number; y: number; side: 'east' | 'north' }>) => createGrid(10, 10, [], walls);
+  const gridWith = (...walls: Array<{ x: number; y: number; side: 'east' | 'north' }>) => createGrid([], walls);
 
   it('blocks a straight step across the wall from either side', () => {
     const grid = gridWith({ x: 3, y: 4, side: 'east' });
@@ -107,7 +107,7 @@ describe('edge walls', () => {
 
 describe('predictPath', () => {
   it('lists every tile the dumb pathfinder will step on', () => {
-    const grid = createGrid(10, 10, []);
+    const grid = createGrid([]);
     expect(predictPath(grid, { x: 2, y: 2 }, 1, [{ x: 5, y: 4 }])).toEqual([
       { x: 3, y: 3 },
       { x: 4, y: 4 },
@@ -116,7 +116,7 @@ describe('predictPath', () => {
   });
 
   it('continues through each waypoint in turn', () => {
-    const grid = createGrid(10, 10, []);
+    const grid = createGrid([]);
     expect(predictPath(grid, { x: 1, y: 1 }, 1, [{ x: 3, y: 1 }, { x: 3, y: 3 }])).toEqual([
       { x: 2, y: 1 },
       { x: 3, y: 1 },
@@ -126,7 +126,7 @@ describe('predictPath', () => {
   });
 
   it('ends where the pathfinder gets stuck', () => {
-    const grid = createGrid(10, 10, [], [{ x: 4, y: 2, side: 'east' }]);
+    const grid = createGrid([], [{ x: 4, y: 2, side: 'east' }]);
     expect(predictPath(grid, { x: 2, y: 2 }, 1, [{ x: 8, y: 2 }])).toEqual([
       { x: 3, y: 2 },
       { x: 4, y: 2 },

@@ -10,6 +10,17 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-10-25
+### Added
+- NPC walk simulator: the grid is now infinite, so you can draw and zoom out in any direction. Only the area around the NPC's ranges and the things you place is simulated.
+- NPC walk simulator: the tool bar, play controls and Fit view now sit in a bar at the bottom, and the menus are floating circles on the right that stay in place and open into panels.
+- NPC walk simulator: scroll to zoom toward the cursor, pan with a right or middle drag or Space + drag, and hold Ctrl while clicking to erase.
+- NPC walk simulator: dragging with the Wall tool draws one straight wall with a live preview.
+- NPC walk simulator: Display toggles for the wander, max and aggression ranges, and a "What is this?" tile under the nav bar like the other pages.
+### Changed
+- NPC walk simulator: the aggression range is a plus shape centred on the NPC's spawn, and attacks need line of sight.
+- NPC walk simulator: the page fills the screen below the nav bar and no longer scrolls.
+
 ## [0.43.0] - 2026-10-25
 ### Added
 - NPC random walk simulator at /tools/npc-walk (NPC Walk in the nav): place an NPC, walls between tiles, obstacles, players, blockers and splashers on a resizable grid, then step or play the walk tick by tick.

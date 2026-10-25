@@ -50,10 +50,10 @@ function withPlayer(setup: SimulationSetup, tile: Tile, kind: PlayerKind, attack
   return { ...setup, players: [...setup.players, { tile, kind, ...(attack ? { attack } : {}) }] };
 }
 
-function withWall(setup: SimulationSetup, edge: WallEdge | null): SimulationSetup {
+export function withWalls(setup: SimulationSetup, edges: WallEdge[]): SimulationSetup {
   const walls = setup.walls ?? [];
-  if (edge === null || walls.some((wall) => sameEdge(wall, edge))) return setup;
-  return { ...setup, walls: [...walls, edge] };
+  const fresh = edges.filter((edge) => !walls.some((wall) => sameEdge(wall, edge)));
+  return fresh.length === 0 ? setup : { ...setup, walls: [...walls, ...fresh] };
 }
 
 function withErasedTile(setup: SimulationSetup, tile: Tile): SimulationSetup {
@@ -67,7 +67,7 @@ export function applyEditorTool(setup: SimulationSetup, tool: EditorTool, target
   const { tile } = target;
   switch (tool) {
     case 'wall':
-      return withWall(setup, target.nearestEdge);
+      return withWalls(setup, [target.nearestEdge]);
     case 'obstacle': {
       const occupied = hasObstacleAt(setup, tile) || isNpcSpawn(setup, tile) || findPlayerIdAt(setup, tile) !== null;
       return occupied ? setup : { ...setup, blockedTiles: [...setup.blockedTiles, tile] };
@@ -85,7 +85,7 @@ export function applyEditorTool(setup: SimulationSetup, tool: EditorTool, target
     case 'erase': {
       const walls = setup.walls ?? [];
       const edge = target.nearestEdge;
-      if (target.isNearEdge && edge && walls.some((wall) => sameEdge(wall, edge))) {
+      if (target.isNearEdge && walls.some((wall) => sameEdge(wall, edge))) {
         return { ...setup, walls: walls.filter((wall) => !sameEdge(wall, edge)) };
       }
       return withErasedTile(setup, tile);
@@ -93,25 +93,4 @@ export function applyEditorTool(setup: SimulationSetup, tool: EditorTool, target
     case 'move-player':
       return setup;
   }
-}
-
-export const MIN_GRID_SIZE = 10;
-export const MAX_GRID_SIZE = 60;
-
-export function clampGridSize(size: number): number {
-  return Math.max(MIN_GRID_SIZE, Math.min(MAX_GRID_SIZE, Math.round(size)));
-}
-
-export function resizeSetup(setup: SimulationSetup, width: number, height: number): SimulationSetup {
-  const isInside = (tile: Tile) => tile.x >= 0 && tile.y >= 0 && tile.x < width && tile.y < height;
-  const clampToGrid = (tile: Tile): Tile => ({ x: Math.min(tile.x, width - 1), y: Math.min(tile.y, height - 1) });
-  return {
-    ...setup,
-    width,
-    height,
-    blockedTiles: setup.blockedTiles.filter(isInside),
-    walls: (setup.walls ?? []).filter((wall) => isInside(wall) && (wall.side === 'east' ? wall.x < width - 1 : wall.y < height - 1)),
-    players: setup.players.filter((player) => isInside(player.tile)),
-    npcs: setup.npcs.map((npc) => ({ ...npc, spawn: clampToGrid(npc.spawn) })),
-  };
 }

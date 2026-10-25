@@ -9,73 +9,67 @@ export interface WallEdge {
 }
 
 export interface TileGrid {
-  width: number;
-  height: number;
-  staticBlocked: boolean[];
-  wallEast: boolean[];
-  wallNorth: boolean[];
-  entityBlocked: boolean[];
+  blockedTiles: Set<number>;
+  wallsEast: Set<number>;
+  wallsNorth: Set<number>;
+  entityFlags: Set<number>;
 }
 
-export function createGrid(width: number, height: number, blockedTiles: Tile[], walls: WallEdge[] = []): TileGrid {
-  const tileCount = width * height;
-  const grid: TileGrid = {
-    width,
-    height,
-    staticBlocked: new Array<boolean>(tileCount).fill(false),
-    wallEast: new Array<boolean>(tileCount).fill(false),
-    wallNorth: new Array<boolean>(tileCount).fill(false),
-    entityBlocked: new Array<boolean>(tileCount).fill(false),
+const COORDINATE_OFFSET = 1 << 15;
+const COORDINATE_STRIDE = 1 << 16;
+
+export function tileKey(tile: Tile): number {
+  return (tile.x + COORDINATE_OFFSET) * COORDINATE_STRIDE + (tile.y + COORDINATE_OFFSET);
+}
+
+export function tileFromKey(key: number): Tile {
+  return {
+    x: Math.floor(key / COORDINATE_STRIDE) - COORDINATE_OFFSET,
+    y: (key % COORDINATE_STRIDE) - COORDINATE_OFFSET,
   };
-  for (const tile of blockedTiles) {
-    if (isInside(grid, tile)) grid.staticBlocked[tileIndex(grid, tile)] = true;
-  }
+}
+
+export function createGrid(blockedTiles: Tile[], walls: WallEdge[] = []): TileGrid {
+  const grid: TileGrid = {
+    blockedTiles: new Set(blockedTiles.map(tileKey)),
+    wallsEast: new Set(),
+    wallsNorth: new Set(),
+    entityFlags: new Set(),
+  };
   for (const wall of walls) {
-    if (!isInside(grid, wall)) continue;
-    const edgesOnSide = wall.side === 'east' ? grid.wallEast : grid.wallNorth;
-    edgesOnSide[tileIndex(grid, wall)] = true;
+    const edgesOnSide = wall.side === 'east' ? grid.wallsEast : grid.wallsNorth;
+    edgesOnSide.add(tileKey(wall));
   }
   return grid;
 }
 
-export function isInside(grid: TileGrid, tile: Tile): boolean {
-  return tile.x >= 0 && tile.y >= 0 && tile.x < grid.width && tile.y < grid.height;
-}
-
-export function tileIndex(grid: TileGrid, tile: Tile): number {
-  return tile.y * grid.width + tile.x;
-}
-
-export function tileAt(grid: TileGrid, index: number): Tile {
-  return { x: index % grid.width, y: Math.floor(index / grid.width) };
-}
-
-export function rangeBounds(grid: TileGrid, spawn: Tile, range: number, size: number): TileBounds {
+export function rangeBounds(spawn: Tile, range: number, size: number): TileBounds {
   return {
-    minX: Math.max(spawn.x - range, 0),
-    maxX: Math.min(spawn.x + range + size - 1, grid.width - 1),
-    minY: Math.max(spawn.y - range, 0),
-    maxY: Math.min(spawn.y + range + size - 1, grid.height - 1),
+    minX: spawn.x - range,
+    maxX: spawn.x + range + size - 1,
+    minY: spawn.y - range,
+    maxY: spawn.y + range + size - 1,
   };
 }
 
 export function isWalkableTerrain(grid: TileGrid, tile: Tile): boolean {
-  return isInside(grid, tile) && !grid.staticBlocked[tileIndex(grid, tile)];
+  return !grid.blockedTiles.has(tileKey(tile));
 }
 
 export function isEdgeBlocked(grid: TileGrid, from: Tile, to: Tile): boolean {
-  if (to.x === from.x + 1) return grid.wallEast[tileIndex(grid, from)];
-  if (to.x === from.x - 1) return grid.wallEast[tileIndex(grid, to)];
-  if (to.y === from.y + 1) return grid.wallNorth[tileIndex(grid, from)];
-  return grid.wallNorth[tileIndex(grid, to)];
+  if (to.x === from.x + 1) return grid.wallsEast.has(tileKey(from));
+  if (to.x === from.x - 1) return grid.wallsEast.has(tileKey(to));
+  if (to.y === from.y + 1) return grid.wallsNorth.has(tileKey(from));
+  return grid.wallsNorth.has(tileKey(to));
 }
 
 export function setEntityFlags(grid: TileGrid, tiles: Tile[], blocked: boolean): void {
   for (const tile of tiles) {
-    if (isInside(grid, tile)) grid.entityBlocked[tileIndex(grid, tile)] = blocked;
+    if (blocked) grid.entityFlags.add(tileKey(tile));
+    else grid.entityFlags.delete(tileKey(tile));
   }
 }
 
 export function hasEntityFlag(grid: TileGrid, tiles: Tile[]): boolean {
-  return tiles.some((tile) => isInside(grid, tile) && grid.entityBlocked[tileIndex(grid, tile)]);
+  return tiles.some((tile) => grid.entityFlags.has(tileKey(tile)));
 }

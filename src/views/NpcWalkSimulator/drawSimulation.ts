@@ -1,22 +1,33 @@
 import type { BatchResult } from '../../simulator/batch';
 import { nearestMeleeTile } from '../../simulator/combat';
 import { predictPath } from '../../simulator/followStep';
+import { tileFromKey } from '../../simulator/grid';
+import type { WallEdge } from '../../simulator/grid';
 import { hasLineOfSightToFootprint } from '../../simulator/lineOfSight';
 import { extractCheckpoints } from '../../simulator/playerPathing';
 import { retreatDirection } from '../../simulator/retreat';
 import { isNpcDespawned, isNpcInCombat } from '../../simulator/simulation';
-import type { NpcState, PlayerState, SimulationSetup, SimulationState } from '../../simulator/simulation';
+import type { NpcState, SimulationSetup, SimulationState } from '../../simulator/simulation';
 import { chebyshevDistance, sameTile } from '../../simulator/tile';
 import type { Tile } from '../../simulator/tile';
 import { colors } from '../../theme';
 
 export const CELL_SIZE = 24;
 
+const ACTIVE_REGION_MARGIN = 10;
+const MIN_TILE_PIXELS_FOR_GRID_LINES = 4;
 const OBSTACLE_COLOR = '#5c4a38';
 const WALL_COLOR = '#e0b97a';
 const BLOCK_FLAG_COLOR = 'rgba(220, 38, 38, 0.28)';
 const REGULAR_PLAYER_COLOR = '#60a5fa';
 const BLOCKER_COLOR = '#f87171';
+
+export interface WorldViewport {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
 
 export interface SimulationView {
   simulation: SimulationState;
@@ -28,6 +39,9 @@ export interface SimulationView {
   showMaxRange: boolean;
   showAggressionRange: boolean;
   selectedPlayerId: number | null;
+  wallPreview: WallEdge[];
+  viewport: WorldViewport;
+  zoom: number;
 }
 
 interface TileGeometry {
@@ -36,94 +50,130 @@ interface TileGeometry {
   centre: (tile: Tile) => [number, number];
 }
 
-function geometryFor(setup: SimulationSetup): TileGeometry {
-  const left = (tile: Tile) => tile.x * CELL_SIZE;
-  const top = (tile: Tile) => (setup.height - 1 - tile.y) * CELL_SIZE;
-  return { left, top, centre: (tile) => [left(tile) + CELL_SIZE / 2, top(tile) + CELL_SIZE / 2] };
+const geometry: TileGeometry = {
+  left: (tile) => tile.x * CELL_SIZE,
+  top: (tile) => -(tile.y + 1) * CELL_SIZE,
+  centre: (tile) => [tile.x * CELL_SIZE + CELL_SIZE / 2, -(tile.y + 1) * CELL_SIZE + CELL_SIZE / 2],
+};
+
+interface PixelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function activeRegions(simulation: SimulationState): PixelRect[] {
+  return simulation.npcs.map((npc) => {
+    const reach = npc.aggressionRange + ACTIVE_REGION_MARGIN;
+    return {
+      x: (npc.spawn.x - reach) * CELL_SIZE,
+      y: geometry.top({ x: 0, y: npc.spawn.y + reach }),
+      width: (reach * 2 + npc.size) * CELL_SIZE,
+      height: (reach * 2 + npc.size) * CELL_SIZE,
+    };
+  });
 }
 
 export function drawSimulation(ctx: CanvasRenderingContext2D, view: SimulationView): void {
   const { simulation, setup } = view;
-  const geometry = geometryFor(setup);
   const { left, top } = geometry;
+  const regions = activeRegions(simulation);
 
-  ctx.clearRect(0, 0, setup.width * CELL_SIZE, setup.height * CELL_SIZE);
   ctx.fillStyle = colors.panelAlt;
-  ctx.fillRect(0, 0, setup.width * CELL_SIZE, setup.height * CELL_SIZE);
+  for (const region of regions) ctx.fillRect(region.x, region.y, region.width, region.height);
 
-  if (view.showHeatmap && view.heatmap) drawHeatmap(ctx, view.heatmap, geometry);
-  drawGridLines(ctx, setup);
+  if (view.showHeatmap && view.heatmap) drawHeatmap(ctx, view.heatmap);
+  drawGridLines(ctx, view, regions);
 
   ctx.fillStyle = OBSTACLE_COLOR;
   for (const obstacle of setup.blockedTiles) ctx.fillRect(left(obstacle), top(obstacle), CELL_SIZE, CELL_SIZE);
 
   if (view.showBlockFlags) {
     ctx.fillStyle = BLOCK_FLAG_COLOR;
-    simulation.grid.entityBlocked.forEach((blocked, index) => {
-      if (!blocked) return;
-      const tile = { x: index % setup.width, y: Math.floor(index / setup.width) };
+    for (const key of simulation.grid.entityFlags) {
+      const tile = tileFromKey(key);
       ctx.fillRect(left(tile), top(tile), CELL_SIZE, CELL_SIZE);
-    });
+    }
   }
 
   for (const npc of simulation.npcs) {
-    if (view.showAggressionRange) drawAggressionRange(ctx, setup, npc, colors.dangerText);
-    if (view.showMaxRange) drawRangeBox(ctx, setup, npc.spawn, npc.maxRange, colors.warningText, [2, 4], 1.5, geometry);
-    if (view.showWanderRange) drawRangeBox(ctx, setup, npc.spawn, npc.wanderRange, colors.accentText, [6, 4], 2, geometry);
+    if (view.showAggressionRange) drawAggressionRange(ctx, npc, colors.dangerText);
+    if (view.showMaxRange) drawRangeBox(ctx, npc.spawn, npc.maxRange, colors.warningText, [2, 4], 1.5);
+    if (view.showWanderRange) drawRangeBox(ctx, npc.spawn, npc.wanderRange, colors.accentText, [6, 4], 2);
   }
-  drawWalls(ctx, setup, geometry);
+  drawWalls(ctx, setup.walls ?? [], 1);
+  drawWalls(ctx, view.wallPreview, 0.55);
 
-  drawAttackLines(ctx, simulation, geometry);
+  drawAttackLines(ctx, simulation);
   for (const player of simulation.players) {
     const color = player.kind === 'blocker' ? BLOCKER_COLOR : REGULAR_PLAYER_COLOR;
-    drawPlannedPath(ctx, simulation, player.tile, 1, player.route, color, geometry, [4, 3]);
+    drawPlannedPath(ctx, simulation, player.tile, 1, player.route, color, [4, 3]);
   }
   for (const npc of simulation.npcs) {
     if (isNpcDespawned(npc)) continue;
     if (npc.destination) {
-      drawPlannedPath(ctx, simulation, npc.tile, npc.size, [npc.destination], colors.warningText, geometry, []);
+      drawPlannedPath(ctx, simulation, npc.tile, npc.size, [npc.destination], colors.warningText, []);
     }
-    drawCombatIntent(ctx, simulation, npc, geometry);
+    drawCombatIntent(ctx, simulation, npc);
   }
 
-  drawPlayers(ctx, view, geometry);
-  for (const npc of simulation.npcs) drawNpc(ctx, simulation, npc, geometry);
+  drawPlayers(ctx, view);
+  for (const npc of simulation.npcs) drawNpc(ctx, simulation, npc);
 }
 
-function drawGridLines(ctx: CanvasRenderingContext2D, setup: SimulationSetup): void {
+function strokeGridLines(ctx: CanvasRenderingContext2D, viewport: WorldViewport): void {
+  const firstColumn = Math.floor(viewport.left / CELL_SIZE);
+  const lastColumn = Math.ceil(viewport.right / CELL_SIZE);
+  const firstRow = Math.floor(viewport.top / CELL_SIZE);
+  const lastRow = Math.ceil(viewport.bottom / CELL_SIZE);
+  ctx.beginPath();
+  for (let column = firstColumn; column <= lastColumn; column++) {
+    ctx.moveTo(column * CELL_SIZE, viewport.top);
+    ctx.lineTo(column * CELL_SIZE, viewport.bottom);
+  }
+  for (let row = firstRow; row <= lastRow; row++) {
+    ctx.moveTo(viewport.left, row * CELL_SIZE);
+    ctx.lineTo(viewport.right, row * CELL_SIZE);
+  }
+  ctx.stroke();
+}
+
+function drawGridLines(ctx: CanvasRenderingContext2D, view: SimulationView, regions: PixelRect[]): void {
+  if (view.zoom * CELL_SIZE < MIN_TILE_PIXELS_FOR_GRID_LINES) return;
+  ctx.lineWidth = 1 / view.zoom;
   ctx.strokeStyle = colors.border;
-  ctx.lineWidth = 1;
-  for (let x = 0; x <= setup.width; x++) {
-    ctx.beginPath();
-    ctx.moveTo(x * CELL_SIZE + 0.5, 0);
-    ctx.lineTo(x * CELL_SIZE + 0.5, setup.height * CELL_SIZE);
-    ctx.stroke();
-  }
-  for (let y = 0; y <= setup.height; y++) {
-    ctx.beginPath();
-    ctx.moveTo(0, y * CELL_SIZE + 0.5);
-    ctx.lineTo(setup.width * CELL_SIZE, y * CELL_SIZE + 0.5);
-    ctx.stroke();
-  }
+  ctx.globalAlpha = 0.35;
+  strokeGridLines(ctx, view.viewport);
+  ctx.globalAlpha = 1;
+
+  ctx.save();
+  ctx.beginPath();
+  for (const region of regions) ctx.rect(region.x, region.y, region.width, region.height);
+  ctx.clip();
+  strokeGridLines(ctx, view.viewport);
+  ctx.restore();
 }
 
-function drawHeatmap(ctx: CanvasRenderingContext2D, heatmap: BatchResult, { left, top }: TileGeometry): void {
-  const maxVisits = Math.max(...heatmap.visits, 1);
+function drawHeatmap(ctx: CanvasRenderingContext2D, heatmap: BatchResult): void {
+  const { left, top } = geometry;
+  const maxVisits = Math.max(1, ...heatmap.visits.values());
   ctx.fillStyle = colors.accentText;
-  heatmap.visits.forEach((visits, index) => {
-    if (visits === 0) return;
+  for (const [key, visits] of heatmap.visits) {
     ctx.globalAlpha = 0.15 + 0.75 * Math.sqrt(visits / maxVisits);
-    const tile = { x: index % heatmap.width, y: Math.floor(index / heatmap.width) };
+    const tile = tileFromKey(key);
     ctx.fillRect(left(tile), top(tile), CELL_SIZE, CELL_SIZE);
-  });
+  }
   ctx.globalAlpha = 1;
 }
 
-function drawWalls(ctx: CanvasRenderingContext2D, setup: SimulationSetup, { left, top }: TileGeometry): void {
+function drawWalls(ctx: CanvasRenderingContext2D, walls: WallEdge[], alpha: number): void {
+  const { left, top } = geometry;
   ctx.strokeStyle = WALL_COLOR;
+  ctx.globalAlpha = alpha;
   ctx.lineWidth = 4;
   ctx.lineCap = 'round';
-  for (const wall of setup.walls ?? []) {
+  for (const wall of walls) {
     ctx.beginPath();
     if (wall.side === 'east') {
       const x = left(wall) + CELL_SIZE;
@@ -137,35 +187,31 @@ function drawWalls(ctx: CanvasRenderingContext2D, setup: SimulationSetup, { left
     ctx.stroke();
   }
   ctx.lineCap = 'butt';
+  ctx.globalAlpha = 1;
 }
 
 function drawRangeBox(
   ctx: CanvasRenderingContext2D,
-  setup: SimulationSetup,
   spawn: Tile,
   range: number,
   color: string,
   dash: number[],
   lineWidth: number,
-  { left, top }: TileGeometry,
 ): void {
-  const minX = Math.max(spawn.x - range, 0);
-  const maxX = Math.min(spawn.x + range, setup.width - 1);
-  const minY = Math.max(spawn.y - range, 0);
-  const maxY = Math.min(spawn.y + range, setup.height - 1);
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
   ctx.setLineDash(dash);
   ctx.strokeRect(
-    left({ x: minX, y: maxY }) + 1,
-    top({ x: minX, y: maxY }) + 1,
-    (maxX - minX + 1) * CELL_SIZE - 2,
-    (maxY - minY + 1) * CELL_SIZE - 2,
+    (spawn.x - range) * CELL_SIZE + 1,
+    geometry.top({ x: 0, y: spawn.y + range }) + 1,
+    (range * 2 + 1) * CELL_SIZE - 2,
+    (range * 2 + 1) * CELL_SIZE - 2,
   );
   ctx.setLineDash([]);
 }
 
-function drawAttackLines(ctx: CanvasRenderingContext2D, simulation: SimulationState, { centre }: TileGeometry): void {
+function drawAttackLines(ctx: CanvasRenderingContext2D, simulation: SimulationState): void {
+  const { centre } = geometry;
   ctx.lineWidth = 1;
   for (const player of simulation.players) {
     const attack = player.attack;
@@ -187,10 +233,8 @@ function drawAttackLines(ctx: CanvasRenderingContext2D, simulation: SimulationSt
   ctx.setLineDash([]);
 }
 
-function drawAggressionRange(ctx: CanvasRenderingContext2D, setup: SimulationSetup, npc: NpcState, color: string): void {
+function drawAggressionRange(ctx: CanvasRenderingContext2D, npc: NpcState, color: string): void {
   const { spawn, maxRange, aggressionRange } = npc;
-  const clampX = (x: number) => Math.max(0, Math.min(setup.width, x));
-  const clampY = (y: number) => Math.max(0, Math.min(setup.height, y));
   const innerLeft = spawn.x - maxRange;
   const innerRight = spawn.x + maxRange + 1;
   const innerBottom = spawn.y - maxRange;
@@ -220,8 +264,8 @@ function drawAggressionRange(ctx: CanvasRenderingContext2D, setup: SimulationSet
   ctx.setLineDash([2, 4]);
   ctx.beginPath();
   outline.forEach(([x, y], index) => {
-    const pixelX = clampX(x) * CELL_SIZE;
-    const pixelY = (setup.height - clampY(y)) * CELL_SIZE;
+    const pixelX = x * CELL_SIZE;
+    const pixelY = -y * CELL_SIZE;
     if (index === 0) ctx.moveTo(pixelX, pixelY);
     else ctx.lineTo(pixelX, pixelY);
   });
@@ -230,12 +274,7 @@ function drawAggressionRange(ctx: CanvasRenderingContext2D, setup: SimulationSet
   ctx.setLineDash([]);
 }
 
-function drawCombatIntent(
-  ctx: CanvasRenderingContext2D,
-  simulation: SimulationState,
-  npc: NpcState,
-  geometry: TileGeometry,
-): void {
+function drawCombatIntent(ctx: CanvasRenderingContext2D, simulation: SimulationState, npc: NpcState): void {
   if (!isNpcInCombat(simulation, npc)) return;
   const attacker = simulation.players.find((player) => player.id === npc.lastAttackerId);
   if (!attacker) return;
@@ -244,7 +283,7 @@ function drawCombatIntent(
 
   if (npc.combatMode === 'chasing') {
     const meleeTile = nearestMeleeTile(simulation.grid, attacker.tile, npc.tile);
-    if (meleeTile) drawPlannedPath(ctx, simulation, npc.tile, npc.size, [meleeTile], colors.dangerText, geometry, []);
+    if (meleeTile) drawPlannedPath(ctx, simulation, npc.tile, npc.size, [meleeTile], colors.dangerText, []);
   } else if (npc.combatMode === 'retreating') {
     drawRetreatArrow(ctx, npcX, npcY, retreatDirection(npc.tile, attacker.tile));
   }
@@ -281,9 +320,9 @@ function drawPlannedPath(
   size: number,
   waypoints: Tile[],
   color: string,
-  { centre }: TileGeometry,
   dash: number[],
 ): void {
+  const { centre } = geometry;
   if (waypoints.length === 0) return;
   const path = predictPath(simulation.grid, from, size, waypoints);
 
@@ -320,13 +359,14 @@ function drawPlannedPath(
   }
 }
 
-function drawPlayers(ctx: CanvasRenderingContext2D, view: SimulationView, { left, top }: TileGeometry): void {
+function drawPlayers(ctx: CanvasRenderingContext2D, view: SimulationView): void {
+  const { left, top } = geometry;
   const stackedOnTile = new Map<string, number>();
   ctx.font = '10px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  view.simulation.players.forEach((player: PlayerState) => {
+  view.simulation.players.forEach((player) => {
     const key = `${player.tile.x},${player.tile.y}`;
     const stackIndex = stackedOnTile.get(key) ?? 0;
     stackedOnTile.set(key, stackIndex + 1);
@@ -344,7 +384,8 @@ function drawPlayers(ctx: CanvasRenderingContext2D, view: SimulationView, { left
   });
 }
 
-function drawNpc(ctx: CanvasRenderingContext2D, simulation: SimulationState, npc: NpcState, { centre }: TileGeometry): void {
+function drawNpc(ctx: CanvasRenderingContext2D, simulation: SimulationState, npc: NpcState): void {
+  const { centre } = geometry;
   if (isNpcDespawned(npc)) {
     const [spawnX, spawnY] = centre(npc.spawn);
     ctx.strokeStyle = colors.textFaint;

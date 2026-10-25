@@ -132,6 +132,18 @@ function introForView(view: View) {
           member accounts, opens tickets, and keeps a live embed of who's splashing in your community.
         </>
       );
+    case 'npc-walk':
+      return (
+        <>
+          This <strong>simulates how an OSRS NPC walks around its spawn</strong>, such as a Knight of Ardougne, and how it reacts
+          when a player splashes it. Place walls, obstacles, players, blockers and splashers with the tools at the bottom, then press
+          Play to watch it tick by tick, or run thousands of ticks in the <strong>Heatmap run</strong> menu to see where it ends up and
+          when a stuck NPC despawns. Scroll to zoom, drag with the right or middle button to pan, and hold Ctrl while clicking to erase.
+          Rules follow <a href="https://osrs-docs.com/">osrs-docs.com</a> and the{' '}
+          <a href="https://oldschool.runescape.wiki/w/Pathfinding">OSRS Wiki</a>; anything they leave open can be changed in the
+          Rules menu.
+        </>
+      );
     default:
       return null;
   }

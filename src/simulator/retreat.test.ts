@@ -21,7 +21,7 @@ describe('retreatDirection', () => {
 });
 
 describe('nextRetreatStep', () => {
-  const grid = createGrid(30, 30, []);
+  const grid = createGrid([]);
 
   it('steps straight away from an attacker on the same axis', () => {
     expect(nextRetreatStep(grid, { x: 5, y: 5 }, 1, { x: 5, y: 9 }, bounds)).toEqual({ x: 5, y: 4 });
@@ -43,7 +43,7 @@ describe('nextRetreatStep', () => {
   });
 
   it('is stopped by a wall between tiles', () => {
-    const walled = createGrid(30, 30, [], [{ x: 5, y: 4, side: 'north' }]);
+    const walled = createGrid([], [{ x: 5, y: 4, side: 'north' }]);
     expect(nextRetreatStep(walled, { x: 5, y: 5 }, 1, { x: 5, y: 9 }, bounds)).toBeNull();
   });
 });

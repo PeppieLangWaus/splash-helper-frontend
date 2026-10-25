@@ -11,7 +11,6 @@ import {
 import type { WalkRules } from '../../simulator/rules';
 import type { NpcSetup, SimulationSetup } from '../../simulator/simulation';
 import { colors, fontSerif } from '../../theme';
-import { MAX_GRID_SIZE, MIN_GRID_SIZE, clampGridSize, resizeSetup } from './editorTools';
 
 const TICKS_PER_SECOND = 1000 / SERVER_TICK_MS;
 
@@ -84,34 +83,6 @@ export default function SimulatorControls({ setup, rules, onSetupChange }: Props
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-      <Field label="Grid width (tiles)">
-        <input
-          type="number"
-          min={MIN_GRID_SIZE}
-          max={MAX_GRID_SIZE}
-          style={inputStyle}
-          value={setup.width}
-          onChange={(event) => {
-            const value = toNumber(event.target.value);
-            if (value !== null) onSetupChange(resizeSetup(setup, clampGridSize(value), setup.height));
-          }}
-        />
-      </Field>
-
-      <Field label="Grid height (tiles)">
-        <input
-          type="number"
-          min={MIN_GRID_SIZE}
-          max={MAX_GRID_SIZE}
-          style={inputStyle}
-          value={setup.height}
-          onChange={(event) => {
-            const value = toNumber(event.target.value);
-            if (value !== null) onSetupChange(resizeSetup(setup, setup.width, clampGridSize(value)));
-          }}
-        />
-      </Field>
-
       <Field label="Wander range (tiles)">
         <input
           type="number"

@@ -49,8 +49,6 @@ export interface NpcSetup {
 }
 
 export interface SimulationSetup {
-  width: number;
-  height: number;
   blockedTiles: Tile[];
   walls?: WallEdge[];
   npcs: NpcSetup[];
@@ -112,8 +110,14 @@ export type TickEvent =
   | { tick: number; type: 'npc-combat-mode'; npcIndex: number; mode: CombatMode }
   | { tick: number; type: 'pids-shuffled' };
 
+export function resolveNpcRanges(npc: NpcSetup): { wanderRange: number; maxRange: number; aggressionRange: number } {
+  const wanderRange = npc.wanderRange ?? DEFAULT_WANDER_RANGE;
+  const maxRange = npc.maxRange ?? wanderRange + MAX_RANGE_OVER_WANDER_RANGE;
+  return { wanderRange, maxRange, aggressionRange: npc.aggressionRange ?? maxRange + AGGRESSION_RANGE_OVER_MAX_RANGE };
+}
+
 export function createSimulation(setup: SimulationSetup, seed: number): SimulationState {
-  const grid = createGrid(setup.width, setup.height, setup.blockedTiles, setup.walls);
+  const grid = createGrid(setup.blockedTiles, setup.walls);
   const rules: WalkRules = { ...DEFAULT_WALK_RULES, ...setup.rules };
   const rng = createRng(seed);
 
@@ -128,15 +132,14 @@ export function createSimulation(setup: SimulationSetup, seed: number): Simulati
     lastAttackTick: null,
   }));
   const npcs = setup.npcs.map<NpcState>((npc, index) => {
-    const wanderRange = npc.wanderRange ?? DEFAULT_WANDER_RANGE;
-    const maxRange = npc.maxRange ?? wanderRange + MAX_RANGE_OVER_WANDER_RANGE;
+    const { wanderRange, maxRange, aggressionRange } = resolveNpcRanges(npc);
     return {
       index,
       spawn: npc.spawn,
       size: npc.size ?? 1,
       wanderRange,
       maxRange,
-      aggressionRange: npc.aggressionRange ?? maxRange + AGGRESSION_RANGE_OVER_MAX_RANGE,
+      aggressionRange,
       respawnDelayTicks: npc.respawnDelayTicks ?? KNIGHT_RESPAWN_TICKS,
       tile: npc.spawn,
       destination: null,
@@ -316,7 +319,7 @@ function nextChaseTile(state: SimulationState, npc: NpcState, attackerTile: Tile
   if (isInMeleeRange(grid, attackerTile, npc.tile, npc.size)) return null;
   const target = nearestMeleeTile(grid, attackerTile, npc.tile);
   if (!target) return null;
-  const step = nextFollowStep(grid, npc.tile, npc.size, target, rangeBounds(grid, npc.spawn, npc.maxRange, npc.size));
+  const step = nextFollowStep(grid, npc.tile, npc.size, target, rangeBounds(npc.spawn, npc.maxRange, npc.size));
   return step.kind === 'step' ? step.to : null;
 }
 
@@ -324,7 +327,7 @@ function nextRetreatTile(state: SimulationState, npc: NpcState, attackerTile: Ti
   const retreatInteractionRange = npc.maxRange + RETREAT_INTERACTION_OVER_MAX_RANGE;
   if (chebyshevDistance(attackerTile, npc.spawn) > retreatInteractionRange) return null;
   const { grid } = state;
-  return nextRetreatStep(grid, npc.tile, npc.size, attackerTile, rangeBounds(grid, npc.spawn, npc.maxRange, npc.size));
+  return nextRetreatStep(grid, npc.tile, npc.size, attackerTile, rangeBounds(npc.spawn, npc.maxRange, npc.size));
 }
 
 function rollForWander(state: SimulationState, npc: NpcState, events: TickEvent[]): void {
@@ -337,7 +340,7 @@ function rollForWander(state: SimulationState, npc: NpcState, events: TickEvent[
     rng: state.rng,
     current: npc.tile,
     size: npc.size,
-    bounds: rangeBounds(state.grid, npc.spawn, npc.wanderRange, npc.size),
+    bounds: rangeBounds(npc.spawn, npc.wanderRange, npc.size),
   });
   if (destination === null) return;
   npc.destination = destination;

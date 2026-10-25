@@ -1,4 +1,4 @@
-import { tileIndex } from './grid';
+import { tileKey } from './grid';
 import { deriveSeed } from './rng';
 import { advanceTick, createSimulation, isNpcDespawned } from './simulation';
 import type { SimulationSetup } from './simulation';
@@ -11,9 +11,7 @@ export interface BatchOptions {
 }
 
 export interface BatchResult {
-  width: number;
-  height: number;
-  visits: number[];
+  visits: Map<number, number>;
   ticksSimulated: number;
   blockedTicks: number;
   despawns: number;
@@ -22,9 +20,7 @@ export interface BatchResult {
 
 export function runBatch(setup: SimulationSetup, options: BatchOptions): BatchResult {
   const result: BatchResult = {
-    width: setup.width,
-    height: setup.height,
-    visits: new Array<number>(setup.width * setup.height).fill(0),
+    visits: new Map<number, number>(),
     ticksSimulated: 0,
     blockedTicks: 0,
     despawns: 0,
@@ -41,7 +37,8 @@ export function runBatch(setup: SimulationSetup, options: BatchOptions): BatchRe
       result.ticksSimulated += 1;
       for (const npc of state.npcs) {
         if (isNpcDespawned(npc)) continue;
-        result.visits[tileIndex(state.grid, npc.tile)] += 1;
+        const key = tileKey(npc.tile);
+        result.visits.set(key, (result.visits.get(key) ?? 0) + 1);
         result.maxDistanceFromSpawn = Math.max(result.maxDistanceFromSpawn, chebyshevDistance(npc.tile, npc.spawn));
       }
     }

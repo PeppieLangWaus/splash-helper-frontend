@@ -1,5 +1,5 @@
 import { canStepThroughTerrain } from './followStep';
-import { isInside, tileAt, tileIndex } from './grid';
+import { tileFromKey, tileKey } from './grid';
 import type { TileGrid } from './grid';
 import type { Tile } from './tile';
 
@@ -18,74 +18,67 @@ const SEARCH_HALF_WINDOW = 64;
 const FALLBACK_RADIUS = 10;
 const FALLBACK_MAX_PATH_LENGTH = 100;
 const MAX_CHECKPOINTS = 25;
-const UNREACHED = -1;
 
 interface Reachability {
-  distance: Int32Array;
-  parent: Int32Array;
+  distance: Map<number, number>;
+  parent: Map<number, number>;
 }
 
 function searchReachableTiles(grid: TileGrid, start: Tile): Reachability {
-  const tileCount = grid.width * grid.height;
-  const distance = new Int32Array(tileCount).fill(UNREACHED);
-  const parent = new Int32Array(tileCount).fill(UNREACHED);
-  const minX = Math.max(0, start.x - SEARCH_HALF_WINDOW);
-  const maxX = Math.min(grid.width - 1, start.x + SEARCH_HALF_WINDOW - 1);
-  const minY = Math.max(0, start.y - SEARCH_HALF_WINDOW);
-  const maxY = Math.min(grid.height - 1, start.y + SEARCH_HALF_WINDOW - 1);
+  const distance = new Map<number, number>([[tileKey(start), 0]]);
+  const parent = new Map<number, number>();
+  const minX = start.x - SEARCH_HALF_WINDOW;
+  const maxX = start.x + SEARCH_HALF_WINDOW - 1;
+  const minY = start.y - SEARCH_HALF_WINDOW;
+  const maxY = start.y + SEARCH_HALF_WINDOW - 1;
 
   const queue: Tile[] = [start];
-  distance[tileIndex(grid, start)] = 0;
   for (let head = 0; head < queue.length; head++) {
     const current = queue[head];
-    const currentIndex = tileIndex(grid, current);
+    const currentKey = tileKey(current);
     for (const [dx, dy] of NEIGHBOUR_ORDER) {
       const next = { x: current.x + dx, y: current.y + dy };
       if (next.x < minX || next.x > maxX || next.y < minY || next.y > maxY) continue;
-      const nextIndex = tileIndex(grid, next);
-      if (distance[nextIndex] !== UNREACHED) continue;
+      const nextKey = tileKey(next);
+      if (distance.has(nextKey)) continue;
       if (!canStepThroughTerrain(grid, current, 1, dx, dy)) continue;
-      distance[nextIndex] = distance[currentIndex] + 1;
-      parent[nextIndex] = currentIndex;
+      distance.set(nextKey, (distance.get(currentKey) ?? 0) + 1);
+      parent.set(nextKey, currentKey);
       queue.push(next);
     }
   }
   return { distance, parent };
 }
 
-function chooseTargetIndex(grid: TileGrid, reachability: Reachability, clicked: Tile): number | null {
-  if (isInside(grid, clicked)) {
-    const clickedIndex = tileIndex(grid, clicked);
-    if (reachability.distance[clickedIndex] !== UNREACHED) return clickedIndex;
-  }
+function chooseTargetKey(reachability: Reachability, clicked: Tile): number | null {
+  const clickedKey = tileKey(clicked);
+  if (reachability.distance.has(clickedKey)) return clickedKey;
 
-  let bestIndex: number | null = null;
+  let bestKey: number | null = null;
   let bestSquaredDistance = Infinity;
   let bestPathLength = Infinity;
   for (let x = clicked.x - FALLBACK_RADIUS; x <= clicked.x + FALLBACK_RADIUS; x++) {
     for (let y = clicked.y - FALLBACK_RADIUS; y <= clicked.y + FALLBACK_RADIUS; y++) {
-      const candidate = { x, y };
-      if (!isInside(grid, candidate)) continue;
-      const candidateIndex = tileIndex(grid, candidate);
-      const pathLength = reachability.distance[candidateIndex];
-      if (pathLength === UNREACHED || pathLength >= FALLBACK_MAX_PATH_LENGTH) continue;
+      const candidateKey = tileKey({ x, y });
+      const pathLength = reachability.distance.get(candidateKey);
+      if (pathLength === undefined || pathLength >= FALLBACK_MAX_PATH_LENGTH) continue;
       const squaredDistance = (x - clicked.x) ** 2 + (y - clicked.y) ** 2;
       const isCloser = squaredDistance < bestSquaredDistance;
       const isShorterTie = squaredDistance === bestSquaredDistance && pathLength < bestPathLength;
       if (isCloser || isShorterTie) {
-        bestIndex = candidateIndex;
+        bestKey = candidateKey;
         bestSquaredDistance = squaredDistance;
         bestPathLength = pathLength;
       }
     }
   }
-  return bestIndex;
+  return bestKey;
 }
 
-function pathTo(grid: TileGrid, reachability: Reachability, targetIndex: number): Tile[] {
+function pathTo(reachability: Reachability, targetKey: number): Tile[] {
   const path: Tile[] = [];
-  for (let index = targetIndex; index !== UNREACHED; index = reachability.parent[index]) {
-    path.push(tileAt(grid, index));
+  for (let key: number | undefined = targetKey; key !== undefined; key = reachability.parent.get(key)) {
+    path.push(tileFromKey(key));
   }
   return path.reverse().slice(1);
 }
@@ -107,8 +100,8 @@ export function extractCheckpoints(start: Tile, path: Tile[]): Tile[] {
 
 export function planPlayerRoute(grid: TileGrid, from: Tile, clicked: Tile): Tile[] {
   const reachability = searchReachableTiles(grid, from);
-  const targetIndex = chooseTargetIndex(grid, reachability, clicked);
-  if (targetIndex === null || targetIndex === tileIndex(grid, from)) return [];
-  const path = pathTo(grid, reachability, targetIndex);
+  const targetKey = chooseTargetKey(reachability, clicked);
+  if (targetKey === null || targetKey === tileKey(from)) return [];
+  const path = pathTo(reachability, targetKey);
   return extractCheckpoints(from, path).slice(0, MAX_CHECKPOINTS);
 }

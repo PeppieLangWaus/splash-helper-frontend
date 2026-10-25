@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { runBatch } from './batch';
-import { tileIndex } from './grid';
+import { tileKey } from './grid';
 import { advanceTick, createSimulation, isNpcDespawned, sendPlayerTo, setAttacksPaused } from './simulation';
 import type { SimulationSetup } from './simulation';
 import { chebyshevDistance } from './tile';
 
 const baseSetup = (overrides: Partial<SimulationSetup> = {}): SimulationSetup => ({
-  width: 20,
-  height: 20,
   blockedTiles: [],
   npcs: [{ spawn: { x: 1, y: 1 }, wanderRange: 5 }],
   players: [],
@@ -16,7 +14,7 @@ const baseSetup = (overrides: Partial<SimulationSetup> = {}): SimulationSetup =>
 });
 
 const flagAt = (state: ReturnType<typeof createSimulation>, x: number, y: number) =>
-  state.grid.entityBlocked[tileIndex(state.grid, { x, y })];
+  state.grid.entityFlags.has(tileKey({ x, y }));
 
 describe('random walk', () => {
   it('never moves with a wander range of zero', () => {
@@ -236,18 +234,15 @@ describe('route following', () => {
 describe('runBatch', () => {
   it('records visits only inside the wander box and counts every simulated tick', () => {
     const setup = baseSetup({
-      width: 30,
-      height: 30,
       npcs: [{ spawn: { x: 15, y: 15 }, wanderRange: 5 }],
       rules: { moveChancePerTick: 0.26, shufflePids: false },
     });
     const result = runBatch(setup, { runs: 20, ticksPerRun: 400, seed: 1 });
 
     expect(result.ticksSimulated).toBe(8000);
-    expect(result.visits.reduce((sum, count) => sum + count, 0)).toBe(8000);
+    expect([...result.visits.values()].reduce((sum, count) => sum + count, 0)).toBe(8000);
     expect(result.maxDistanceFromSpawn).toBeLessThanOrEqual(5);
-    const spawnIndex = 15 * result.width + 15;
-    expect(result.visits[spawnIndex]).toBeGreaterThan(0);
+    expect(result.visits.get(tileKey({ x: 15, y: 15 }))).toBeGreaterThan(0);
   });
 });
 
@@ -272,8 +267,6 @@ describe('combat', () => {
   });
   const combatSetup = (players: SimulationSetup['players'], extra: Partial<SimulationSetup> = {}): SimulationSetup =>
     baseSetup({
-      width: 30,
-      height: 30,
       npcs: [{ spawn: { x: 15, y: 15 }, wanderRange: 5 }],
       players,
       ...extra,
@@ -374,13 +367,13 @@ describe('combat', () => {
 
   it('stops retreating when the attacker is beyond the retreat interaction range from spawn', () => {
     const longRange = { npcIndex: 0, range: 30, intervalTicks: 5 };
-    const farSetup = combatSetup([{ tile: { x: 35, y: 15 }, attack: longRange }], { width: 60 });
+    const farSetup = combatSetup([{ tile: { x: 35, y: 15 }, attack: longRange }], {});
     const farState = createSimulation(farSetup, 1);
     for (let i = 0; i < 5; i++) advanceTick(farState);
     expect(farState.npcs[0].combatMode).toBe('retreating');
     expect(farState.npcs[0].tile).toEqual({ x: 15, y: 15 });
 
-    const nearSetup = combatSetup([{ tile: { x: 32, y: 15 }, attack: longRange }], { width: 60 });
+    const nearSetup = combatSetup([{ tile: { x: 32, y: 15 }, attack: longRange }], {});
     const nearState = createSimulation(nearSetup, 1);
     for (let i = 0; i < 5; i++) advanceTick(nearState);
     expect(nearState.npcs[0].tile).toEqual({ x: 10, y: 15 });
