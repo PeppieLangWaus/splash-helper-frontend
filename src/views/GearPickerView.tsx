@@ -13,6 +13,7 @@ import ItemPickerPanel from '../components/gearpicker/ItemPickerPanel';
 import GearLoadoutCost from '../components/gearpicker/GearLoadoutCost';
 import BonusSummaryPanel from '../components/gearpicker/BonusSummaryPanel';
 import SplashSafetyIndicator from '../components/gearpicker/SplashSafetyIndicator';
+import GuideLoadoutAssignment from '../components/gearpicker/GuideLoadoutAssignment';
 import CopyableField from '../components/CopyableField';
 import PixelText from '../components/PixelText';
 import { colors } from '../theme';
@@ -770,6 +771,7 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
               hint="Anyone with this link can view this loadout — no account needed."
             />
           )}
+          {token && user?.isAdmin && savedSlug && <GuideLoadoutAssignment slug={savedSlug} token={token} />}
           {feedback && (
             <p className={`gear-picker-feedback gear-picker-feedback--${feedback.type}`}>{feedback.message}</p>
           )}

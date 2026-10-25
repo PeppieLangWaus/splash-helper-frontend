@@ -14,7 +14,7 @@ import type {
 } from '../types';
 import type { ChatChannelListing, CommunityChatConfig } from '../types/chatbox';
 import { serializeInventory } from '../types/gear';
-import type { EquipmentDataResponse, GearInventory, GearLoadout, GearLoadoutSlots, ItemListResponse } from '../types/gear';
+import type { EquipmentDataResponse, GearInventory, GearLoadout, GearLoadoutSlots, GuideLoadoutAssignment, ItemListResponse } from '../types/gear';
 import type { LinkPreviewResult } from '../types/linkPreview';
 
 export interface WebhookUpdate {
@@ -669,6 +669,43 @@ export async function fetchGearLoadout(slug: string): Promise<GearLoadout> {
   const data = (await res.json()) as { loadout?: GearLoadout; error?: string };
   if (!res.ok) throw new Error(data.error ?? 'Loadout not found');
   return data.loadout!;
+}
+
+export async function fetchGuideLoadout(guideKey: string): Promise<GearLoadout> {
+  const res = await fetch(`${BASE}/guide-loadouts/${encodeURIComponent(guideKey)}`);
+  const data = (await res.json()) as { loadout?: GearLoadout; error?: string };
+  if (!res.ok) throw new Error(data.error ?? 'Setup not found');
+  return data.loadout!;
+}
+
+export async function adminListGuideLoadouts(token: string): Promise<GuideLoadoutAssignment[]> {
+  const res = await fetch(`${BASE}/guide-loadouts`, { headers: authHeaders(token) });
+  const data = (await res.json()) as { guideLoadouts?: GuideLoadoutAssignment[]; error?: string };
+  if (!res.ok) throw new Error(data.error ?? 'Failed to load guide setups');
+  return data.guideLoadouts ?? [];
+}
+
+export async function adminAssignGuideLoadout(guideKey: string, slug: string, token: string): Promise<void> {
+  const res = await fetch(`${BASE}/guide-loadouts/${encodeURIComponent(guideKey)}`, {
+    method: 'PUT',
+    headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug }),
+  });
+  if (!res.ok) {
+    const data = (await res.json()) as { error?: string };
+    throw new Error(data.error ?? 'Failed to assign setup to guide');
+  }
+}
+
+export async function adminUnassignGuideLoadout(guideKey: string, token: string): Promise<void> {
+  const res = await fetch(`${BASE}/guide-loadouts/${encodeURIComponent(guideKey)}`, {
+    method: 'DELETE',
+    headers: authHeaders(token),
+  });
+  if (!res.ok) {
+    const data = (await res.json()) as { error?: string };
+    throw new Error(data.error ?? 'Failed to unassign setup from guide');
+  }
 }
 
 export async function fetchItemPrices(ids: number[]): Promise<Record<number, number | null>> {

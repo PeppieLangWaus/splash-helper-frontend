@@ -113,4 +113,9 @@ export interface GearLoadout {
   updatedAt: string;
 }
 
+export interface GuideLoadoutAssignment {
+  guideKey: string;
+  slug: string;
+}
+
 export const SPLASH_SAFE_MAGIC_ATTACK_THRESHOLD = -64;

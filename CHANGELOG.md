@@ -10,6 +10,12 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-10-25
+### Added
+- Gear picker: admins can assign a saved loadout to a guide (Normal Knight, Optimal setup) or unassign it.
+### Changed
+- Guides now load their gear and inventory display from the setup assigned to the guide, instead of a hardcoded loadout slug. Requires the backend's `/guide-loadouts` routes; until a setup is assigned, the guide shows an error in place of the gear panel.
+
 ## [0.41.2] - 2026-10-24
 ### Changed
 - Gear picker: nudged the equipment grid spacing and the gap above the inventory toolbar.

@@ -9,8 +9,6 @@ import ExplvMap from '../components/ExplvMap';
 import GuideFigure from '../components/GuideFigure';
 import type { CSSProperties } from 'react';
 
-const GEAR_SLUG = '4mTwZBoz';
-
 const spearTilesStyle: CSSProperties = {
   display: 'flex',
   justifyContent: 'space-between',
@@ -118,8 +116,8 @@ export default function NormalKnightGuide() {
 
         <h2 style={gs.h2}>Gear & Inventory</h2>
         <div style={{ ...gs.row, alignItems: 'flex-start' }}>
-          <GuideGearPanel mode='equipment' slug={GEAR_SLUG} />
-          <GuideGearPanel mode='inventory' slug={GEAR_SLUG} />
+          <GuideGearPanel mode='equipment' guideKey='normal-knight' />
+          <GuideGearPanel mode='inventory' guideKey='normal-knight' />
         </div>
 
         <h2 style={gs.h2}>Step-by-step Guide</h2>

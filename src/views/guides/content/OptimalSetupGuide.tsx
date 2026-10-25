@@ -8,7 +8,6 @@ import { colors } from '../../../theme';
 import { Tooltip } from 'react-tooltip';
 import GuideGearPanel from '../../../components/gearpicker/GuideGearPanel';
 
-const GEAR_SETUP_SLUG = 'f_WQC9jz';
 
 const steps = [
   {
@@ -221,8 +220,8 @@ export default function OptimalSetupGuide() {
 
         {}
         <div style={{ ...gs.row, alignItems: 'flex-start' }}>
-          <GuideGearPanel mode='equipment' slug={GEAR_SETUP_SLUG} />
-          <GuideGearPanel mode='inventory' slug={GEAR_SETUP_SLUG} />
+          <GuideGearPanel mode='equipment' guideKey='optimal-setup' />
+          <GuideGearPanel mode='inventory' guideKey='optimal-setup' />
           <GuideFigure
             src='/assets/images/guides/optimal/spellbook.png'
             alt='Spellbook'

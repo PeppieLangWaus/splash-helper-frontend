@@ -9,11 +9,11 @@ import type { EquipmentItem } from '../../types/gear';
 import './Gearpicker.css';
 
 interface Props {
-  slug: string;
+  guideKey: string;
 }
 
-export default function GearLoadoutGuideCard({ slug }: Props) {
-  const { loadout, error: loadoutError } = useGuideLoadout(slug);
+export default function GearLoadoutGuideCard({ guideKey }: Props) {
+  const { loadout, error: loadoutError } = useGuideLoadout(guideKey);
   const [items, setItems] = useState<EquipmentItem[]>([]);
   const [itemsError, setItemsError] = useState<string | null>(null);
 

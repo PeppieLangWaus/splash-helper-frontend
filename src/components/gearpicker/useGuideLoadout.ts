@@ -1,29 +1,29 @@
 import { useEffect, useState } from 'react';
-import { fetchGearLoadout } from '../../api';
+import { fetchGuideLoadout } from '../../api';
 import type { GearLoadout } from '../../types/gear';
 
 interface Result {
-  slug: string;
+  guideKey: string;
   loadout: GearLoadout | null;
   error: string | null;
 }
 
-export function useGuideLoadout(slug: string): { loadout: GearLoadout | null; error: string | null } {
+export function useGuideLoadout(guideKey: string): { loadout: GearLoadout | null; error: string | null } {
   const [result, setResult] = useState<Result | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetchGearLoadout(slug)
+    fetchGuideLoadout(guideKey)
       .then((loadout) => {
-        if (!cancelled) setResult({ slug, loadout, error: null });
+        if (!cancelled) setResult({ guideKey, loadout, error: null });
       })
       .catch((err) => {
-        if (!cancelled) setResult({ slug, loadout: null, error: err instanceof Error ? err.message : 'Failed to load setup' });
+        if (!cancelled) setResult({ guideKey, loadout: null, error: err instanceof Error ? err.message : 'Failed to load setup' });
       });
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [guideKey]);
 
-  return result?.slug === slug ? result : { loadout: null, error: null };
+  return result?.guideKey === guideKey ? result : { loadout: null, error: null };
 }
