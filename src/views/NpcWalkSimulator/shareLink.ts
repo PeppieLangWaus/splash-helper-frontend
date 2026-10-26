@@ -1,0 +1,721 @@
+import { MAX_ACTION_TICK, MAX_ACTIONS_PER_PLAYER, findNpcSequenceError, findSequenceError } from '../../simulator/actionSequence';
+import type { NpcAction, PlayerAction } from '../../simulator/actionSequence';
+import { DEFAULT_DIAGONAL_SWING } from '../../simulator/grid';
+import type { DiagonalDoor, DiagonalSwing, DiagonalWall, Door, DoorRef, WallEdge } from '../../simulator/grid';
+import {
+  DEFAULT_WALK_RULES,
+  KNIGHT_RESPAWN_TICKS,
+  MAX_NPCS,
+  SPLASH_ATTACK_INTERVAL_TICKS,
+  SPLASH_ATTACK_RANGE,
+} from '../../simulator/rules';
+import type { BindingSpell, WalkRules } from '../../simulator/rules';
+import { resolveNpcRanges } from '../../simulator/simulation';
+import type { NpcSetup, PlayerSetup, SimulationSetup } from '../../simulator/simulation';
+import type { Tile } from '../../simulator/tile';
+
+export const SHARE_QUERY_PARAM = 's';
+export const MAX_RECOMMENDED_SHARE_LENGTH = 6000;
+
+const FORMAT_VERSION = 1;
+const MAX_COORDINATE = 30_000;
+const MAX_ITEMS = 20_000;
+const BINARY_FORMAT_MARKER = 2;
+const MAX_RANGE = 50;
+const MAX_TICKS = 1_000_000;
+const MAX_SEED = 0xffffffff;
+
+export interface SharedState {
+  setup: SimulationSetup;
+  seed: number;
+  targetTile: Tile | null;
+}
+
+type TileTuple = [number, number];
+type WallTuple = [number, number, number];
+type NpcTuple = [number, number, number, number, number, number, number, number];
+type PlayerTuple = [number, number, 0 | 1, number, 0 | 1];
+type DiagonalTuple = [number, number, number];
+type DoorTuple = [number, number, 0 | 1, 0 | 1];
+type DoorSwingTuple = [x: number, y: number, side: 0 | 1, flags: 1 | 2 | 3];
+type DiagonalSwingTuple = [x: number, y: number, orientation: 0 | 1, code: 1 | 2 | 3];
+type ActionTuple =
+  | [playerIndex: number, tick: number, kind: 0 | 3 | 4 | 5 | 6, npcIndex: number]
+  | [playerIndex: number, tick: number, kind: 1 | 2, x: number, y: number]
+  | [playerIndex: number, tick: number, kind: 7 | 8, x: number, y: number, side: 0 | 1]
+  | [playerIndex: number, tick: number, kind: 9 | 10, x: number, y: number];
+
+interface Payload {
+  v: number;
+  n: NpcTuple[];
+  o: TileTuple[];
+  w: WallTuple[];
+  d?: DiagonalTuple[];
+  g?: DoorTuple[];
+  j?: DoorTuple[];
+  p: PlayerTuple[];
+  a?: ActionTuple[];
+  m?: number[];
+  h?: DoorSwingTuple[];
+  k?: DiagonalSwingTuple[];
+  r: Partial<WalkRules>;
+  t: TileTuple | null;
+  s: number;
+}
+
+const DIAGONAL_SWING_ORDER: readonly DiagonalSwing[] = ['down', 'up', 'left', 'right'];
+const BINDING_SPELL_ORDER: readonly BindingSpell[] = ['bind', 'snare', 'entangle'];
+const FIRST_BINDING_KIND = 4;
+
+const RULE_KEYS = Object.keys(DEFAULT_WALK_RULES) as Array<keyof WalkRules>;
+
+function isIntegerInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+function isCoordinate(value: unknown): value is number {
+  return isIntegerInRange(value, -MAX_COORDINATE, MAX_COORDINATE);
+}
+
+function isTuple(value: unknown, length: number): value is unknown[] {
+  return Array.isArray(value) && value.length === length;
+}
+
+function isBit(value: unknown): value is 0 | 1 {
+  return value === 0 || value === 1;
+}
+
+function rulesOverrides(rules: WalkRules): Partial<WalkRules> {
+  const overrides: Partial<WalkRules> = {};
+  for (const key of RULE_KEYS) {
+    if (rules[key] !== DEFAULT_WALK_RULES[key]) Object.assign(overrides, { [key]: rules[key] });
+  }
+  return overrides;
+}
+
+function toBase64Url(bytes: number[]): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(encoded: string): Uint8Array {
+  const padded = encoded.replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function zigzag(value: number): number {
+  return value >= 0 ? value * 2 : -value * 2 - 1;
+}
+
+function unzigzag(value: number): number {
+  return value % 2 === 0 ? value / 2 : -(value + 1) / 2;
+}
+
+class ByteWriter {
+  readonly bytes: number[] = [];
+
+  unsigned(value: number) {
+    let rest = value;
+    while (rest >= 0x80) {
+      this.bytes.push((rest % 0x80) + 0x80);
+      rest = Math.floor(rest / 0x80);
+    }
+    this.bytes.push(rest);
+  }
+
+  signed(value: number) {
+    this.unsigned(zigzag(value));
+  }
+
+  text(value: string) {
+    const encoded = new TextEncoder().encode(value);
+    this.unsigned(encoded.length);
+    this.bytes.push(...encoded);
+  }
+}
+
+class ByteReader {
+  private readonly bytes: Uint8Array;
+  private position = 0;
+
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes;
+  }
+
+  get isAtEnd(): boolean {
+    return this.position === this.bytes.length;
+  }
+
+  unsigned(): number {
+    let value = 0;
+    let scale = 1;
+    for (let byteCount = 0; byteCount < 6; byteCount++) {
+      if (this.position >= this.bytes.length) throw new RangeError('Truncated share link');
+      const byte = this.bytes[this.position++];
+      value += (byte % 0x80) * scale;
+      if (byte < 0x80) return value;
+      scale *= 0x80;
+    }
+    throw new RangeError('Oversized number in share link');
+  }
+
+  signed(): number {
+    return unzigzag(this.unsigned());
+  }
+
+  text(): string {
+    const length = this.unsigned();
+    if (this.position + length > this.bytes.length) throw new RangeError('Truncated share link');
+    const decoded = new TextDecoder().decode(this.bytes.subarray(this.position, this.position + length));
+    this.position += length;
+    return decoded;
+  }
+}
+
+type PlacedItem = [x: number, y: number, variant: number];
+
+const VARIANT_COUNT = 4;
+
+function compareRowMajor(a: PlacedItem, b: PlacedItem): number {
+  return a[1] - b[1] || a[0] - b[0] || a[2] - b[2];
+}
+
+/** Stores consecutive tiles of a row as one run, so a long wall or a filled area costs a few bytes. */
+function writeRuns(writer: ByteWriter, items: PlacedItem[]) {
+  const runs: Array<{ start: PlacedItem; length: number }> = [];
+  for (const item of [...items].sort(compareRowMajor)) {
+    const last = runs[runs.length - 1];
+    const isContinuation =
+      last !== undefined && item[1] === last.start[1] && item[2] === last.start[2] && item[0] === last.start[0] + last.length;
+    if (isContinuation) last.length++;
+    else runs.push({ start: item, length: 1 });
+  }
+  writer.unsigned(runs.length);
+  let previousY = 0;
+  let previousX = 0;
+  for (const { start, length } of runs) {
+    writer.signed(start[1] - previousY);
+    writer.signed(start[0] - previousX);
+    writer.unsigned((length - 1) * VARIANT_COUNT + start[2]);
+    previousY = start[1];
+    previousX = start[0] + length - 1;
+  }
+}
+
+function readRuns(reader: ByteReader): PlacedItem[] {
+  const runCount = reader.unsigned();
+  const items: PlacedItem[] = [];
+  let previousY = 0;
+  let previousX = 0;
+  for (let run = 0; run < runCount; run++) {
+    const y = previousY + reader.signed();
+    const x = previousX + reader.signed();
+    const lengthAndVariant = reader.unsigned();
+    const variant = lengthAndVariant % VARIANT_COUNT;
+    const length = Math.floor(lengthAndVariant / VARIANT_COUNT) + 1;
+    if (items.length + length > MAX_ITEMS) throw new RangeError('Too many items in share link');
+    for (let offset = 0; offset < length; offset++) items.push([x + offset, y, variant]);
+    previousY = y;
+    previousX = x + length - 1;
+  }
+  return items;
+}
+
+function actionKind(action: Extract<PlayerAction, { npcIndex: number }>): 0 | 3 | 4 | 5 | 6 {
+  if (action.type === 'attack') return 0;
+  if (action.type === 'shove') return 3;
+  return (FIRST_BINDING_KIND + BINDING_SPELL_ORDER.indexOf(action.spell)) as 4 | 5 | 6;
+}
+
+function writeBinaryPayload(payload: Payload): number[] {
+  const writer = new ByteWriter();
+  writer.bytes.push(BINARY_FORMAT_MARKER);
+  writer.unsigned(payload.n.length);
+  for (const [spawnX, spawnY, wanderRange, maxRange, aggressionRange, respawnDelayTicks, startX, startY] of payload.n) {
+    writer.signed(spawnX);
+    writer.signed(spawnY);
+    writer.unsigned(wanderRange);
+    writer.unsigned(maxRange);
+    writer.unsigned(aggressionRange);
+    writer.unsigned(respawnDelayTicks);
+    writer.signed(startX);
+    writer.signed(startY);
+  }
+  writeRuns(writer, payload.o.map(([x, y]): PlacedItem => [x, y, 0]));
+  writeRuns(writer, payload.w);
+  writeRuns(writer, payload.d ?? []);
+  writeRuns(writer, (payload.g ?? []).map(([x, y, side, open]): PlacedItem => [x, y, side + 2 * open]));
+  writeRuns(writer, (payload.j ?? []).map(([x, y, orientation, open]): PlacedItem => [x, y, orientation + 2 * open]));
+  writer.unsigned(payload.p.length);
+  for (const [x, y, kind, attackTarget, speedBit] of payload.p) {
+    writer.signed(x);
+    writer.signed(y);
+    writer.unsigned(kind + 2 * speedBit + 4 * attackTarget);
+  }
+  writer.text(JSON.stringify(payload.r));
+  writer.bytes.push(payload.t ? 1 : 0);
+  if (payload.t) {
+    writer.signed(payload.t[0]);
+    writer.signed(payload.t[1]);
+  }
+  writer.unsigned(payload.s);
+  const sectionSizes = [payload.a?.length, payload.m?.length, payload.h?.length, payload.k?.length];
+  const lastUsedSection = sectionSizes.reduce((last: number, size, index) => (size ? index : last), -1);
+  if (lastUsedSection >= 0) writeActions(writer, payload.a ?? []);
+  if (lastUsedSection >= 1) writeSwampbarkPlayers(writer, payload.m ?? []);
+  if (lastUsedSection >= 2) writeDoorSwings(writer, payload.h ?? []);
+  if (lastUsedSection >= 3) writeDiagonalSwings(writer, payload.k ?? []);
+  return writer.bytes;
+}
+
+function writeSwampbarkPlayers(writer: ByteWriter, playerIndices: number[]) {
+  writer.unsigned(playerIndices.length);
+  for (const playerIndex of playerIndices) writer.unsigned(playerIndex);
+}
+
+function writeDoorSwings(writer: ByteWriter, swings: DoorSwingTuple[]) {
+  writer.unsigned(swings.length);
+  for (const [x, y, side, flags] of swings) {
+    writer.signed(x);
+    writer.signed(y);
+    writer.unsigned(side + 2 * flags);
+  }
+}
+
+function writeDiagonalSwings(writer: ByteWriter, swings: DiagonalSwingTuple[]) {
+  writer.unsigned(swings.length);
+  for (const [x, y, orientation, code] of swings) {
+    writer.signed(x);
+    writer.signed(y);
+    writer.unsigned(orientation + 2 * code);
+  }
+}
+
+const FIRST_DOOR_KIND = 7;
+const FIRST_DIAGONAL_DOOR_KIND = 9;
+
+function hasNpcIndexArgument(kind: number): boolean {
+  return kind === 0 || (kind >= 3 && kind < FIRST_DOOR_KIND);
+}
+
+function isDoorKind(kind: number): boolean {
+  return kind === FIRST_DOOR_KIND || kind === FIRST_DOOR_KIND + 1;
+}
+
+function writeActions(writer: ByteWriter, actions: ActionTuple[]) {
+  writer.unsigned(actions.length);
+  for (const [playerIndex, tick, kind, ...arguments_] of actions) {
+    writer.unsigned(playerIndex);
+    writer.unsigned(tick);
+    writer.unsigned(kind);
+    if (hasNpcIndexArgument(kind)) {
+      writer.unsigned(arguments_[0]);
+    } else {
+      writer.signed(arguments_[0]);
+      writer.signed(arguments_[1] as number);
+      if (isDoorKind(kind)) writer.unsigned(arguments_[2] as number);
+    }
+  }
+}
+
+function readActions(reader: ByteReader): unknown[][] {
+  const count = reader.unsigned();
+  if (count > MAX_ITEMS) throw new RangeError('Too many actions in share link');
+  const actions: unknown[][] = [];
+  for (let index = 0; index < count; index++) {
+    const [playerIndex, tick, kind] = [reader.unsigned(), reader.unsigned(), reader.unsigned()];
+    if (hasNpcIndexArgument(kind)) actions.push([playerIndex, tick, kind, reader.unsigned()]);
+    else if (isDoorKind(kind)) actions.push([playerIndex, tick, kind, reader.signed(), reader.signed(), reader.unsigned()]);
+    else actions.push([playerIndex, tick, kind, reader.signed(), reader.signed()]);
+  }
+  return actions;
+}
+
+function readSwampbarkPlayers(reader: ByteReader): number[] {
+  const count = reader.unsigned();
+  if (count > MAX_ITEMS) throw new RangeError('Too many players in share link');
+  return Array.from({ length: count }, () => reader.unsigned());
+}
+
+function readDoorSwings(reader: ByteReader): unknown[][] {
+  const count = reader.unsigned();
+  if (count > MAX_ITEMS) throw new RangeError('Too many doors in share link');
+  return Array.from({ length: count }, () => {
+    const [x, y, packed] = [reader.signed(), reader.signed(), reader.unsigned()];
+    return [x, y, packed % 2, Math.floor(packed / 2)];
+  });
+}
+
+function readBinaryPayload(bytes: Uint8Array): Record<string, unknown> {
+  const reader = new ByteReader(bytes);
+  reader.unsigned();
+  const n: unknown[][] = [];
+  const npcCount = reader.unsigned();
+  if (npcCount > MAX_NPCS) throw new RangeError('Too many NPCs in share link');
+  for (let index = 0; index < npcCount; index++) {
+    const [spawnX, spawnY] = [reader.signed(), reader.signed()];
+    const [wanderRange, maxRange, aggressionRange, respawnDelayTicks] = [reader.unsigned(), reader.unsigned(), reader.unsigned(), reader.unsigned()];
+    n.push([spawnX, spawnY, wanderRange, maxRange, aggressionRange, respawnDelayTicks, reader.signed(), reader.signed()]);
+  }
+  const o = readRuns(reader).map(([x, y]) => [x, y]);
+  const w = readRuns(reader);
+  const d = readRuns(reader);
+  const g = readRuns(reader).map(([x, y, variant]) => [x, y, variant % 2, Math.floor(variant / 2)]);
+  const j = readRuns(reader).map(([x, y, variant]) => [x, y, variant % 2, Math.floor(variant / 2)]);
+  const p: unknown[][] = [];
+  const playerCount = reader.unsigned();
+  if (playerCount > MAX_ITEMS) throw new RangeError('Too many players in share link');
+  for (let index = 0; index < playerCount; index++) {
+    const [x, y] = [reader.signed(), reader.signed()];
+    const flags = reader.unsigned();
+    p.push([x, y, flags % 2, Math.floor(flags / 4), Math.floor(flags / 2) % 2]);
+  }
+  const r = JSON.parse(reader.text());
+  const t = reader.unsigned() === 1 ? [reader.signed(), reader.signed()] : null;
+  const s = reader.unsigned();
+  const a = reader.isAtEnd ? undefined : readActions(reader);
+  const m = reader.isAtEnd ? undefined : readSwampbarkPlayers(reader);
+  const h = reader.isAtEnd ? undefined : readDoorSwings(reader);
+  const k = reader.isAtEnd ? undefined : readDoorSwings(reader);
+  if (!reader.isAtEnd) throw new RangeError('Unexpected data after share link');
+  return { v: FORMAT_VERSION, n, o, w, d, g, j, p, a, m, h, k, r, t, s };
+}
+
+export function encodeSharedState({ setup, seed, targetTile }: SharedState): string {
+  const rules = { ...DEFAULT_WALK_RULES, ...setup.rules };
+  const payload: Payload = {
+    v: FORMAT_VERSION,
+    n: setup.npcs.map((npc) => {
+      const { wanderRange, maxRange, aggressionRange } = resolveNpcRanges(npc);
+      const start = npc.start ?? npc.spawn;
+      return [
+        npc.spawn.x,
+        npc.spawn.y,
+        wanderRange,
+        maxRange,
+        aggressionRange,
+        npc.respawnDelayTicks ?? KNIGHT_RESPAWN_TICKS,
+        start.x,
+        start.y,
+      ];
+    }),
+    o: setup.blockedTiles.map((tile) => [tile.x, tile.y]),
+    w: (setup.walls ?? []).map((wall) => [wall.x, wall.y, (wall.side === 'east' ? 0 : 1) + (wall.low ? 2 : 0)]),
+    d: (setup.diagonalWalls ?? []).map((wall) => [wall.x, wall.y, (wall.orientation === 'slash' ? 0 : 1) + (wall.low ? 2 : 0)]),
+    g: (setup.doors ?? []).map((door) => [door.x, door.y, door.side === 'east' ? 0 : 1, door.open ? 1 : 0]),
+    j: (setup.diagonalDoors ?? []).map((door) => [door.x, door.y, door.orientation === 'slash' ? 0 : 1, door.open ? 1 : 0]),
+    p: setup.players.map((player) => [
+      player.tile.x,
+      player.tile.y,
+      player.kind === 'blocker' ? 1 : 0,
+      player.attack ? 1 + player.attack.npcIndex : 0,
+      player.speed === 1 ? 0 : 1,
+    ]),
+    a: [
+      ...setup.players.flatMap((player, playerIndex) =>
+        (player.actions ?? []).map((action): ActionTuple => {
+          if (action.type === 'walk') return [playerIndex, action.tick, 1, action.to.x, action.to.y];
+          if (action.type === 'diagonal-door') {
+            const kind = (FIRST_DIAGONAL_DOOR_KIND + (action.open ? 0 : 1)) as 9 | 10;
+            return [playerIndex, action.tick, kind, action.tile.x, action.tile.y];
+          }
+          if (action.type === 'door') {
+            const kind = (FIRST_DOOR_KIND + (action.open ? 0 : 1)) as 7 | 8;
+            return [playerIndex, action.tick, kind, action.door.x, action.door.y, action.door.side === 'east' ? 0 : 1];
+          }
+          return [playerIndex, action.tick, actionKind(action), action.npcIndex];
+        }),
+      ),
+      ...setup.npcs.flatMap((npc, npcIndex) =>
+        (npc.actions ?? []).map((action): ActionTuple => [npcIndex, action.tick, 2, action.to.x, action.to.y]),
+      ),
+    ],
+    h: (setup.doors ?? []).flatMap((door): DoorSwingTuple[] => {
+      const flags = (door.hingeAtEnd ? 1 : 0) + (door.swingsHigh ? 2 : 0);
+      return flags === 0 ? [] : [[door.x, door.y, door.side === 'east' ? 0 : 1, flags as 1 | 2 | 3]];
+    }),
+    k: (setup.diagonalDoors ?? []).flatMap((door): DiagonalSwingTuple[] => {
+      const code = DIAGONAL_SWING_ORDER.indexOf(door.swing ?? DEFAULT_DIAGONAL_SWING);
+      return code === 0 ? [] : [[door.x, door.y, door.orientation === 'slash' ? 0 : 1, code as 1 | 2 | 3]];
+    }),
+    m: setup.players.flatMap((player, index) => (player.swampbark ? [index] : [])),
+    r: rulesOverrides(rules),
+    t: targetTile ? [targetTile.x, targetTile.y] : null,
+    s: seed >>> 0,
+  };
+  return toBase64Url(writeBinaryPayload(payload));
+}
+
+function parseNpcs(value: unknown): NpcSetup[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_NPCS) return null;
+  const npcs: NpcSetup[] = [];
+  for (const item of value) {
+    if (!Array.isArray(item) || (item.length !== 6 && item.length !== 8)) return null;
+    const [x, y, wanderRange, maxRange, aggressionRange, respawnDelayTicks, startX = x, startY = y] = item as unknown[];
+    if (!isCoordinate(x) || !isCoordinate(y) || !isCoordinate(startX) || !isCoordinate(startY)) return null;
+    if (!isIntegerInRange(wanderRange, 0, MAX_RANGE) || !isIntegerInRange(maxRange, 0, MAX_RANGE)) return null;
+    if (!isIntegerInRange(aggressionRange, 0, MAX_RANGE) || !isIntegerInRange(respawnDelayTicks, 0, MAX_TICKS)) return null;
+    npcs.push({ spawn: { x, y }, start: { x: startX, y: startY }, wanderRange, maxRange, aggressionRange, respawnDelayTicks });
+  }
+  return npcs;
+}
+
+function parseTiles(value: unknown): Tile[] | null {
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const tiles: Tile[] = [];
+  for (const item of value) {
+    if (!isTuple(item, 2) || !isCoordinate(item[0]) || !isCoordinate(item[1])) return null;
+    tiles.push({ x: item[0], y: item[1] });
+  }
+  return tiles;
+}
+
+function parseWalls(value: unknown): WallEdge[] | null {
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const walls: WallEdge[] = [];
+  for (const item of value) {
+    if (!isTuple(item, 3) || !isCoordinate(item[0]) || !isCoordinate(item[1]) || !isIntegerInRange(item[2], 0, 3)) return null;
+    walls.push({ x: item[0], y: item[1], side: item[2] % 2 === 0 ? 'east' : 'north', ...(item[2] >= 2 ? { low: true } : {}) });
+  }
+  return walls;
+}
+
+function parseDiagonalWalls(value: unknown): DiagonalWall[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const walls: DiagonalWall[] = [];
+  for (const item of value) {
+    if (!isTuple(item, 3) || !isCoordinate(item[0]) || !isCoordinate(item[1]) || !isIntegerInRange(item[2], 0, 3)) return null;
+    walls.push({
+      x: item[0],
+      y: item[1],
+      orientation: item[2] % 2 === 0 ? 'slash' : 'backslash',
+      ...(item[2] >= 2 ? { low: true } : {}),
+    });
+  }
+  return walls;
+}
+
+function parseDoors(value: unknown): Door[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const doors: Door[] = [];
+  for (const item of value) {
+    const isValid = isTuple(item, 4) && isCoordinate(item[0]) && isCoordinate(item[1]) && isBit(item[2]) && isBit(item[3]);
+    if (!isValid) return null;
+    doors.push({ x: item[0] as number, y: item[1] as number, side: item[2] === 0 ? 'east' : 'north', open: item[3] === 1 });
+  }
+  return doors;
+}
+
+function parseDoorSwings(value: unknown, doors: Door[]): Door[] | null {
+  if (value === undefined) return doors;
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const swings = new Map<string, number>();
+  for (const item of value) {
+    const isValid =
+      isTuple(item, 4) && isCoordinate(item[0]) && isCoordinate(item[1]) && isBit(item[2]) && isIntegerInRange(item[3], 1, 3);
+    if (!isValid) return null;
+    swings.set(`${item[0]},${item[1]},${item[2]}`, item[3] as number);
+  }
+  const swung = doors.map((door) => {
+    const flags = swings.get(`${door.x},${door.y},${door.side === 'east' ? 0 : 1}`);
+    if (typeof flags !== 'number') return door;
+    return { ...door, ...(flags % 2 === 1 ? { hingeAtEnd: true } : {}), ...(flags >= 2 ? { swingsHigh: true } : {}) };
+  });
+  const everySwingHasADoor = swings.size === doors.filter((door) => swings.has(`${door.x},${door.y},${door.side === 'east' ? 0 : 1}`)).length;
+  return everySwingHasADoor ? swung : null;
+}
+
+function parseDiagonalSwings(value: unknown, doors: DiagonalDoor[]): DiagonalDoor[] | null {
+  if (value === undefined) return doors;
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const swings = new Map<string, DiagonalSwing>();
+  for (const item of value) {
+    const isValid =
+      isTuple(item, 4) && isCoordinate(item[0]) && isCoordinate(item[1]) && isBit(item[2]) && isIntegerInRange(item[3], 1, 3);
+    if (!isValid) return null;
+    swings.set(`${item[0]},${item[1]},${item[2]}`, DIAGONAL_SWING_ORDER[item[3] as number]);
+  }
+  const keyOf = (door: DiagonalDoor) => `${door.x},${door.y},${door.orientation === 'slash' ? 0 : 1}`;
+  const swung = doors.map((door) => {
+    const swing = swings.get(keyOf(door));
+    return swing ? { ...door, swing } : door;
+  });
+  return swings.size === doors.filter((door) => swings.has(keyOf(door))).length ? swung : null;
+}
+
+function parseDiagonalDoors(value: unknown): DiagonalDoor[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const doors: DiagonalDoor[] = [];
+  for (const item of value) {
+    const isValid = isTuple(item, 4) && isCoordinate(item[0]) && isCoordinate(item[1]) && isBit(item[2]) && isBit(item[3]);
+    if (!isValid) return null;
+    doors.push({ x: item[0] as number, y: item[1] as number, orientation: item[2] === 0 ? 'slash' : 'backslash', open: item[3] === 1 });
+  }
+  return doors;
+}
+
+function parsePlayers(value: unknown): PlayerSetup[] | null {
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const players: PlayerSetup[] = [];
+  for (const item of value) {
+    if (!Array.isArray(item) || (item.length !== 4 && item.length !== 5)) return null;
+    const [x, y, kind, attackTarget, speedBit = 1] = item as unknown[];
+    if (!isCoordinate(x) || !isCoordinate(y) || !isBit(kind) || !isBit(speedBit)) return null;
+    if (!isIntegerInRange(attackTarget, 0, MAX_NPCS)) return null;
+    players.push({
+      tile: { x, y },
+      kind: kind === 1 ? 'blocker' : 'regular',
+      speed: speedBit === 0 ? 1 : 2,
+      ...(attackTarget > 0
+        ? { attack: { npcIndex: attackTarget - 1, range: SPLASH_ATTACK_RANGE, intervalTicks: SPLASH_ATTACK_INTERVAL_TICKS } }
+        : {}),
+    });
+  }
+  return players;
+}
+
+function parseActions(
+  value: unknown,
+  players: PlayerSetup[],
+  npcs: NpcSetup[],
+): { players: PlayerSetup[]; npcs: NpcSetup[] } | null {
+  if (value === undefined) return { players, npcs };
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const playerActions = new Map<number, PlayerAction[]>();
+  const npcActions = new Map<number, NpcAction[]>();
+  for (const item of value) {
+    if (!Array.isArray(item) || !isIntegerInRange(item[1], 1, MAX_ACTION_TICK)) return null;
+    const [actorIndex, tick, kind] = item;
+    const isNpcTargetKind = kind === 0 || (isIntegerInRange(kind, 3, FIRST_BINDING_KIND + BINDING_SPELL_ORDER.length - 1));
+    if (isNpcTargetKind && item.length === 4 && isIntegerInRange(actorIndex, 0, players.length - 1) && isIntegerInRange(item[3], 0, MAX_NPCS - 1)) {
+      const npcIndex = item[3];
+      const action: PlayerAction =
+        kind === 0
+          ? { tick, type: 'attack', npcIndex }
+          : kind === 3
+            ? { tick, type: 'shove', npcIndex }
+            : { tick, type: 'binding', spell: BINDING_SPELL_ORDER[kind - FIRST_BINDING_KIND], npcIndex };
+      playerActions.set(actorIndex, [...(playerActions.get(actorIndex) ?? []), action]);
+    } else if (kind === 1 && item.length === 5 && isIntegerInRange(actorIndex, 0, players.length - 1) && isCoordinate(item[3]) && isCoordinate(item[4])) {
+      playerActions.set(actorIndex, [...(playerActions.get(actorIndex) ?? []), { tick, type: 'walk', to: { x: item[3], y: item[4] } }]);
+    } else if (isDoorKind(kind) && item.length === 6 && isIntegerInRange(actorIndex, 0, players.length - 1) && isCoordinate(item[3]) && isCoordinate(item[4]) && isBit(item[5])) {
+      const door: DoorRef = { x: item[3], y: item[4], side: item[5] === 0 ? 'east' : 'north' };
+      playerActions.set(actorIndex, [...(playerActions.get(actorIndex) ?? []), { tick, type: 'door', door, open: kind === FIRST_DOOR_KIND }]);
+    } else if (
+      (kind === FIRST_DIAGONAL_DOOR_KIND || kind === FIRST_DIAGONAL_DOOR_KIND + 1) &&
+      item.length === 5 &&
+      isIntegerInRange(actorIndex, 0, players.length - 1) &&
+      isCoordinate(item[3]) &&
+      isCoordinate(item[4])
+    ) {
+      const action: PlayerAction = { tick, type: 'diagonal-door', tile: { x: item[3], y: item[4] }, open: kind === FIRST_DIAGONAL_DOOR_KIND };
+      playerActions.set(actorIndex, [...(playerActions.get(actorIndex) ?? []), action]);
+    } else if (kind === 2 && item.length === 5 && isIntegerInRange(actorIndex, 0, npcs.length - 1) && isCoordinate(item[3]) && isCoordinate(item[4])) {
+      npcActions.set(actorIndex, [...(npcActions.get(actorIndex) ?? []), { tick, type: 'walk', to: { x: item[3], y: item[4] } }]);
+    } else {
+      return null;
+    }
+  }
+  const sequencedPlayers = players.map((player, index) => {
+    const actions = playerActions.get(index);
+    return actions ? { ...player, actions } : player;
+  });
+  const sequencedNpcs = npcs.map((npc, index) => {
+    const actions = npcActions.get(index);
+    return actions ? { ...npc, actions } : npc;
+  });
+  const playersAreValid = sequencedPlayers.every((player) => {
+    const actions = player.actions ?? [];
+    if (actions.length === 0) return true;
+    if (player.kind === 'blocker' || actions.length > MAX_ACTIONS_PER_PLAYER) return false;
+    return findSequenceError(actions, { startsAttacking: Boolean(player.attack), npcSizes: npcs.map((npc) => npc.size ?? 1) }) === null;
+  });
+  const npcsAreValid = sequencedNpcs.every((npc) => findNpcSequenceError(npc.actions ?? []) === null);
+  return playersAreValid && npcsAreValid ? { players: sequencedPlayers, npcs: sequencedNpcs } : null;
+}
+
+function parseSwampbark(value: unknown, players: PlayerSetup[]): PlayerSetup[] | null {
+  if (value === undefined) return players;
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const wearers = new Set<number>();
+  for (const index of value) {
+    if (!isIntegerInRange(index, 0, players.length - 1) || players[index].kind === 'blocker') return null;
+    wearers.add(index);
+  }
+  return players.map((player, index) => (wearers.has(index) ? { ...player, swampbark: true } : player));
+}
+
+function parseRules(value: unknown): WalkRules | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const rules: WalkRules = { ...DEFAULT_WALK_RULES };
+  for (const key of RULE_KEYS) {
+    if (!(key in value)) continue;
+    const candidate = (value as Record<string, unknown>)[key];
+    const expected = DEFAULT_WALK_RULES[key];
+    if (typeof expected === 'boolean') {
+      if (typeof candidate !== 'boolean') return null;
+      Object.assign(rules, { [key]: candidate });
+    } else if (key === 'moveChancePerTick') {
+      if (typeof candidate !== 'number' || !(candidate >= 0 && candidate <= 1)) return null;
+      rules.moveChancePerTick = candidate;
+    } else {
+      if (!isIntegerInRange(candidate, 0, MAX_TICKS)) return null;
+      Object.assign(rules, { [key]: candidate });
+    }
+  }
+  return rules.pidShuffleMinTicks <= rules.pidShuffleMaxTicks ? rules : null;
+}
+
+export function decodeSharedState(encoded: string): SharedState | null {
+  let payload: unknown;
+  try {
+    const bytes = fromBase64Url(encoded);
+    payload = bytes[0] === BINARY_FORMAT_MARKER ? readBinaryPayload(bytes) : JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+  if (typeof payload !== 'object' || payload === null) return null;
+  const { v, n, o, w, d, g, j, p, a, m, h, k, r, t, s } = payload as Record<string, unknown>;
+  if (v !== FORMAT_VERSION || !isIntegerInRange(s, 0, MAX_SEED)) return null;
+
+  const npcs = parseNpcs(n);
+  const blockedTiles = parseTiles(o);
+  const walls = parseWalls(w);
+  const diagonalWalls = parseDiagonalWalls(d);
+  const plainDoors = parseDoors(g);
+  const doors = plainDoors && parseDoorSwings(h, plainDoors);
+  const plainDiagonalDoors = parseDiagonalDoors(j);
+  const diagonalDoors = plainDiagonalDoors && parseDiagonalSwings(k, plainDiagonalDoors);
+  const parsedPlayers = parsePlayers(p);
+  const dressedPlayers = parsedPlayers && parseSwampbark(m, parsedPlayers);
+  const sequenced = npcs && dressedPlayers && parseActions(a, dressedPlayers, npcs);
+  const rules = parseRules(r ?? {});
+  if (!sequenced || !blockedTiles || !walls || !diagonalWalls || !doors || !diagonalDoors || !rules) return null;
+
+  let targetTile: Tile | null = null;
+  if (t !== null && t !== undefined) {
+    const parsed = parseTiles([t]);
+    if (!parsed) return null;
+    targetTile = parsed[0];
+  }
+
+  return {
+    setup: { blockedTiles, walls, doors, diagonalWalls, diagonalDoors, npcs: sequenced.npcs, players: sequenced.players, rules },
+    seed: s,
+    targetTile,
+  };
+}
+
+export function readSharedStateFromLocation(): SharedState | null {
+  const encoded = new URLSearchParams(window.location.search).get(SHARE_QUERY_PARAM);
+  return encoded ? decodeSharedState(encoded) : null;
+}
+
+export function shareUrlFor(encoded: string): string {
+  return `${window.location.origin}${window.location.pathname}?${SHARE_QUERY_PARAM}=${encoded}`;
+}

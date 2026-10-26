@@ -1,0 +1,355 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_WALK_RULES } from '../../simulator/rules';
+import type { SimulationSetup } from '../../simulator/simulation';
+import { MAX_RECOMMENDED_SHARE_LENGTH, decodeSharedState, encodeSharedState } from './shareLink';
+
+const setup: SimulationSetup = {
+  blockedTiles: [{ x: -3, y: 4 }, { x: 10, y: -7 }],
+  walls: [
+    { x: 1, y: 2, side: 'east' },
+    { x: -5, y: 0, side: 'north' },
+    { x: 7, y: 7, side: 'east', low: true },
+    { x: 8, y: -7, side: 'north', low: true },
+  ],
+  diagonalWalls: [
+    { x: 6, y: -1, orientation: 'slash' },
+    { x: -2, y: 3, orientation: 'backslash' },
+    { x: 9, y: 9, orientation: 'slash', low: true },
+    { x: -9, y: -9, orientation: 'backslash', low: true },
+  ],
+  doors: [
+    { x: 0, y: 0, side: 'north', open: false },
+    { x: -4, y: 2, side: 'east', open: true },
+  ],
+  diagonalDoors: [
+    { x: 8, y: 8, orientation: 'backslash', open: false },
+    { x: -9, y: 1, orientation: 'slash', open: true },
+  ],
+  npcs: [
+    { spawn: { x: 2, y: -2 }, start: { x: 4, y: -3 }, wanderRange: 4, maxRange: 6, aggressionRange: 7, respawnDelayTicks: 80 },
+    { spawn: { x: -20, y: 9 }, start: { x: -20, y: 9 }, wanderRange: 2, maxRange: 4, aggressionRange: 5, respawnDelayTicks: 60 },
+  ],
+  players: [
+    { tile: { x: 0, y: 8 }, kind: 'regular', speed: 2, attack: { npcIndex: 1, range: 10, intervalTicks: 5 } },
+    { tile: { x: -1, y: -1 }, kind: 'blocker', speed: 1 },
+    { tile: { x: 5, y: 5 }, kind: 'regular', speed: 2 },
+  ],
+  rules: { ...DEFAULT_WALK_RULES, moveChancePerTick: 0.3, rollWhileMoving: true, stuckDespawnTicks: 120 },
+};
+
+function sortedRowMajor<T extends { x: number; y: number }>(items: T[]): T[] {
+  return [...items].sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+describe('share links', () => {
+  it('round-trips a setup, the seed and the target tile', () => {
+    const encoded = encodeSharedState({ setup, seed: 123456789, targetTile: { x: 3, y: -4 } });
+    const decoded = decodeSharedState(encoded);
+
+    expect(decoded).not.toBeNull();
+    expect(decoded!.seed).toBe(123456789);
+    expect(decoded!.targetTile).toEqual({ x: 3, y: -4 });
+    expect(sortedRowMajor(decoded!.setup.blockedTiles!)).toEqual(sortedRowMajor(setup.blockedTiles!));
+    expect(sortedRowMajor(decoded!.setup.walls!)).toEqual(sortedRowMajor(setup.walls!));
+    expect(sortedRowMajor(decoded!.setup.diagonalWalls!)).toEqual(sortedRowMajor(setup.diagonalWalls!));
+    expect(sortedRowMajor(decoded!.setup.doors!)).toEqual(sortedRowMajor(setup.doors!));
+    expect(sortedRowMajor(decoded!.setup.diagonalDoors!)).toEqual(sortedRowMajor(setup.diagonalDoors!));
+    expect(decoded!.setup.npcs).toEqual(setup.npcs);
+    expect(decoded!.setup.rules).toEqual(setup.rules);
+    expect(decoded!.setup.players).toEqual(setup.players);
+  });
+
+  it('keeps the link short and URL safe', () => {
+    const encoded = encodeSharedState({ setup, seed: 1, targetTile: null });
+    expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(encoded.length).toBeLessThan(600);
+  });
+
+  it('only stores rules that differ from the defaults', () => {
+    const plain = encodeSharedState({ setup: { ...setup, rules: DEFAULT_WALK_RULES }, seed: 1, targetTile: null });
+    const changed = encodeSharedState({ setup, seed: 1, targetTile: null });
+    expect(changed.length).toBeGreaterThan(plain.length);
+    expect(decodeSharedState(plain)!.setup.rules).toEqual(DEFAULT_WALK_RULES);
+  });
+
+  it('keeps a scene with thousands of walls and obstacles inside the recommended link length', () => {
+    const room = (offset: number) => Array.from({ length: 40 }, (_, row) => Array.from({ length: 40 }, (_, column) => ({ x: column + offset, y: row })));
+    const blockedTiles = [0, 100, 200].flatMap((offset) => room(offset).flat());
+    const walls = Array.from({ length: 1500 }, (_, index) => ({ x: index % 150, y: 50 + Math.floor(index / 150), side: 'east' as const }));
+    const large: SimulationSetup = { ...setup, blockedTiles, walls };
+
+    const encoded = encodeSharedState({ setup: large, seed: 5, targetTile: null });
+    const decoded = decodeSharedState(encoded)!;
+
+    expect(encoded.length).toBeLessThan(MAX_RECOMMENDED_SHARE_LENGTH);
+    expect(sortedRowMajor(decoded.setup.blockedTiles)).toEqual(sortedRowMajor(blockedTiles));
+    expect(sortedRowMajor(decoded.setup.walls!)).toEqual(sortedRowMajor(walls));
+  });
+
+  it('still opens links made in the older JSON format', () => {
+    const legacy = btoa(JSON.stringify({ v: 1, n: [[0, 0, 5, 7, 8, 50]], o: [[1, 2]], w: [[3, 4, 1]], p: [], r: {}, t: [5, 6], s: 9 }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    const decoded = decodeSharedState(legacy)!;
+    expect(decoded.setup.blockedTiles).toEqual([{ x: 1, y: 2 }]);
+    expect(decoded.setup.walls).toEqual([{ x: 3, y: 4, side: 'north' }]);
+    expect(decoded.targetTile).toEqual({ x: 5, y: 6 });
+    expect(decoded.seed).toBe(9);
+  });
+
+  it('rejects a truncated link', () => {
+    const encoded = encodeSharedState({ setup, seed: 1, targetTile: null });
+    expect(decodeSharedState(encoded.slice(0, encoded.length - 8))).toBeNull();
+  });
+
+  it('round-trips a target tile of none', () => {
+    expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null }))!.targetTile).toBeNull();
+  });
+
+  it('fills in derived ranges so the link does not depend on defaults', () => {
+    const minimal: SimulationSetup = { blockedTiles: [], npcs: [{ spawn: { x: 0, y: 0 } }], players: [] };
+    const decoded = decodeSharedState(encodeSharedState({ setup: minimal, seed: 9, targetTile: null }))!;
+    expect(decoded.setup.npcs[0]).toMatchObject({ wanderRange: 5, maxRange: 7, aggressionRange: 8, respawnDelayTicks: 50 });
+  });
+});
+
+describe('decoding bad links', () => {
+  const encode = (payload: unknown) => btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const valid = { v: 1, n: [[0, 0, 5, 7, 8, 50]], o: [], w: [], p: [], r: {}, t: null, s: 1 };
+
+  it('accepts a minimal valid payload', () => {
+    expect(decodeSharedState(encode(valid))).not.toBeNull();
+  });
+
+  it('rejects text that is not a link', () => {
+    expect(decodeSharedState('')).toBeNull();
+    expect(decodeSharedState('not base64 !!')).toBeNull();
+    expect(decodeSharedState(encode('just a string'))).toBeNull();
+    expect(decodeSharedState(encode(null))).toBeNull();
+  });
+
+  it('rejects an unknown version', () => {
+    expect(decodeSharedState(encode({ ...valid, v: 2 }))).toBeNull();
+  });
+
+  it('loads older links with six-value NPCs and four-value players', () => {
+    const decoded = decodeSharedState(encode({ ...valid, p: [[3, 4, 1, 1]] }));
+    expect(decoded!.setup.npcs[0].start).toEqual({ x: 0, y: 0 });
+    expect(decoded!.setup.players).toEqual([
+      { tile: { x: 3, y: 4 }, kind: 'blocker', speed: 2, attack: { npcIndex: 0, range: 10, intervalTicks: 5 } },
+    ]);
+  });
+
+  it('rejects a player that targets an NPC number that cannot exist', () => {
+    expect(decodeSharedState(encode({ ...valid, p: [[0, 0, 0, 99, 1]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, p: [[0, 0, 0, 0, 2]] }))).toBeNull();
+  });
+
+  it('rejects a link without an NPC or with too many', () => {
+    expect(decodeSharedState(encode({ ...valid, n: [] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, n: Array.from({ length: 21 }, () => [0, 0, 5, 7, 8, 50]) }))).toBeNull();
+  });
+
+  it('rejects coordinates and ranges that are out of bounds or not whole numbers', () => {
+    expect(decodeSharedState(encode({ ...valid, o: [[40000, 0]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, o: [[1.5, 0]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, n: [[0, 0, 500, 7, 8, 50]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, s: -1 }))).toBeNull();
+  });
+
+  it('rejects malformed list entries', () => {
+    expect(decodeSharedState(encode({ ...valid, w: [[0, 0, 4]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, p: [[0, 0, 1]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, o: 'x' }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, t: [1] }))).toBeNull();
+  });
+
+  it('loads older links that have no diagonal walls or doors', () => {
+    const decoded = decodeSharedState(encode(valid));
+    expect(decoded!.setup.diagonalWalls).toEqual([]);
+    expect(decoded!.setup.doors).toEqual([]);
+    expect(decoded!.setup.diagonalDoors).toEqual([]);
+  });
+
+  it('rejects malformed diagonal walls and doors', () => {
+    expect(decodeSharedState(encode({ ...valid, d: [[0, 0, 4]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, d: 'x' }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, g: [[0, 0, 0]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, g: [[0, 0, 0, 5]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, g: [[99999, 0, 0, 1]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, j: [[0, 0, 0]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, j: [[0, 0, 3, 1]] }))).toBeNull();
+  });
+
+  it('rejects absurdly long lists', () => {
+    expect(decodeSharedState(encode({ ...valid, o: Array.from({ length: 20_001 }, () => [0, 0]) }))).toBeNull();
+  });
+
+  it('rejects rule values of the wrong type or range', () => {
+    expect(decodeSharedState(encode({ ...valid, r: { moveChancePerTick: 2 } }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, r: { rollWhileMoving: 'yes' } }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, r: { stuckDespawnTicks: -5 } }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, r: { pidShuffleMinTicks: 200, pidShuffleMaxTicks: 100 } }))).toBeNull();
+  });
+
+  it('ignores rule keys it does not know', () => {
+    const decoded = decodeSharedState(encode({ ...valid, r: { somethingElse: 1, rollWhileMoving: true } }));
+    expect(decoded!.setup.rules).toEqual({ ...DEFAULT_WALK_RULES, rollWhileMoving: true });
+  });
+
+  it('round-trips each player’s action sequence', () => {
+    const sequenced: SimulationSetup = {
+      ...setup,
+      players: [
+        {
+          ...setup.players[0],
+          actions: [
+            { tick: 3, type: 'walk', to: { x: -4, y: 12 } },
+            { tick: 9, type: 'attack', npcIndex: 0 },
+            { tick: 20, type: 'walk', to: { x: 2, y: 2 } },
+            { tick: 30, type: 'shove', npcIndex: 1 },
+            { tick: 40, type: 'binding', spell: 'snare', npcIndex: 0 },
+            { tick: 50, type: 'binding', spell: 'entangle', npcIndex: 1 },
+            { tick: 60, type: 'binding', spell: 'bind', npcIndex: 1 },
+          ],
+        },
+        setup.players[1],
+        { ...setup.players[2], actions: [{ tick: 70, type: 'attack', npcIndex: 1 }] },
+      ],
+    };
+    const decoded = decodeSharedState(encodeSharedState({ setup: sequenced, seed: 5, targetTile: null }));
+    expect(decoded!.setup.players).toEqual(sequenced.players);
+  });
+
+  it('leaves links without sequences byte-for-byte as before', () => {
+    const plain = encodeSharedState({ setup, seed: 5, targetTile: null });
+    const withEmptyActions = encodeSharedState({
+      setup: { ...setup, players: setup.players.map((player) => ({ ...player, actions: [] })) },
+      seed: 5,
+      targetTile: null,
+    });
+    expect(withEmptyActions).toBe(plain);
+  });
+
+  it('rejects a link whose sequence attacks while already attacking', () => {
+    const invalid: SimulationSetup = {
+      ...setup,
+      players: [{ ...setup.players[0], actions: [{ tick: 4, type: 'attack', npcIndex: 1 }] }, setup.players[1], setup.players[2]],
+    };
+    expect(decodeSharedState(encodeSharedState({ setup: invalid, seed: 5, targetTile: null }))).toBeNull();
+  });
+
+  it('round-trips NPC walk sequences next to player ones', () => {
+    const sequenced: SimulationSetup = {
+      ...setup,
+      npcs: [setup.npcs[0], { ...setup.npcs[1], actions: [{ tick: 4, type: 'walk', to: { x: -18, y: 11 } }, { tick: 12, type: 'walk', to: { x: -22, y: 7 } }] }],
+      players: [{ ...setup.players[0], actions: [{ tick: 3, type: 'walk', to: { x: 1, y: 2 } }] }, setup.players[1], setup.players[2]],
+    };
+    const decoded = decodeSharedState(encodeSharedState({ setup: sequenced, seed: 5, targetTile: null }));
+    expect(decoded!.setup.npcs).toEqual(sequenced.npcs);
+    expect(decoded!.setup.players).toEqual(sequenced.players);
+  });
+
+  it('round-trips swampbark, with and without action sequences', () => {
+    const wearing: SimulationSetup = { ...setup, players: [setup.players[0], setup.players[1], { ...setup.players[2], swampbark: true }] };
+    expect(decodeSharedState(encodeSharedState({ setup: wearing, seed: 5, targetTile: null }))!.setup.players).toEqual(wearing.players);
+
+    const sequencedWearer: SimulationSetup = {
+      ...wearing,
+      players: [{ ...wearing.players[0], actions: [{ tick: 2, type: 'walk', to: { x: 1, y: 1 } }] }, wearing.players[1], wearing.players[2]],
+    };
+    expect(decodeSharedState(encodeSharedState({ setup: sequencedWearer, seed: 5, targetTile: null }))!.setup.players).toEqual(sequencedWearer.players);
+  });
+
+  it('rejects swampbark on a blocker', () => {
+    const invalid: SimulationSetup = {
+      ...setup,
+      players: [setup.players[0], { ...setup.players[1], swampbark: true }, setup.players[2]],
+    };
+    expect(decodeSharedState(encodeSharedState({ setup: invalid, seed: 5, targetTile: null }))).toBeNull();
+  });
+
+  it('round-trips each door’s hinge and swing side', () => {
+    const swung: SimulationSetup = {
+      ...setup,
+      doors: [
+        { x: 0, y: 0, side: 'north', open: false, hingeAtEnd: true },
+        { x: -4, y: 2, side: 'east', open: true, swingsHigh: true },
+        { x: 7, y: -3, side: 'east', open: false, hingeAtEnd: true, swingsHigh: true },
+        { x: 9, y: 9, side: 'north', open: false },
+      ],
+    };
+    const decoded = decodeSharedState(encodeSharedState({ setup: swung, seed: 5, targetTile: null }));
+    expect(sortedRowMajor(decoded!.setup.doors!)).toEqual(sortedRowMajor(swung.doors!));
+  });
+
+  it('leaves links with only default door swings as before', () => {
+    const plain = encodeSharedState({ setup, seed: 5, targetTile: null });
+    const explicit = encodeSharedState({
+      setup: { ...setup, doors: setup.doors!.map((door) => ({ ...door, hingeAtEnd: false, swingsHigh: false })) },
+      seed: 5,
+      targetTile: null,
+    });
+    expect(explicit).toBe(plain);
+  });
+
+  it('round-trips each diagonal door’s swing direction', () => {
+    const swung: SimulationSetup = {
+      ...setup,
+      diagonalDoors: [
+        { x: 8, y: 8, orientation: 'backslash', open: false, swing: 'up' },
+        { x: -9, y: 1, orientation: 'slash', open: true, swing: 'left' },
+        { x: 3, y: 3, orientation: 'slash', open: false, swing: 'right' },
+        { x: 5, y: -5, orientation: 'backslash', open: false },
+      ],
+    };
+    const decoded = decodeSharedState(encodeSharedState({ setup: swung, seed: 5, targetTile: null }));
+    expect(sortedRowMajor(decoded!.setup.diagonalDoors!)).toEqual(sortedRowMajor(swung.diagonalDoors!));
+  });
+
+  it('round-trips diagonal swings together with door swings, swampbark and actions', () => {
+    const everything: SimulationSetup = {
+      ...setup,
+      doors: [{ x: 0, y: 0, side: 'north', open: false, swingsHigh: true }],
+      diagonalDoors: [{ x: 8, y: 8, orientation: 'backslash', open: false, swing: 'right' }],
+      players: [{ ...setup.players[0], swampbark: true, actions: [{ tick: 2, type: 'walk', to: { x: 1, y: 1 } }] }, setup.players[1], setup.players[2]],
+    };
+    const decoded = decodeSharedState(encodeSharedState({ setup: everything, seed: 5, targetTile: null }))!.setup;
+    expect(decoded.diagonalDoors).toEqual(everything.diagonalDoors);
+    expect(decoded.doors).toEqual(everything.doors);
+    expect(decoded.players).toEqual(everything.players);
+  });
+
+  it('leaves links with only default diagonal swings as before', () => {
+    const plain = encodeSharedState({ setup, seed: 5, targetTile: null });
+    const explicit = encodeSharedState({
+      setup: { ...setup, diagonalDoors: setup.diagonalDoors!.map((door) => ({ ...door, swing: 'down' as const })) },
+      seed: 5,
+      targetTile: null,
+    });
+    expect(explicit).toBe(plain);
+  });
+
+  it('round-trips door open and close actions', () => {
+    const withDoorActions: SimulationSetup = {
+      ...setup,
+      players: [
+        {
+          ...setup.players[0],
+          actions: [
+            { tick: 3, type: 'door', door: { x: -4, y: 2, side: 'east' }, open: false },
+            { tick: 9, type: 'door', door: { x: 0, y: 0, side: 'north' }, open: true },
+            { tick: 12, type: 'walk', to: { x: 1, y: 1 } },
+            { tick: 15, type: 'diagonal-door', tile: { x: 8, y: 8 }, open: true },
+            { tick: 20, type: 'diagonal-door', tile: { x: -9, y: 1 }, open: false },
+          ],
+        },
+        setup.players[1],
+        setup.players[2],
+      ],
+    };
+    const decoded = decodeSharedState(encodeSharedState({ setup: withDoorActions, seed: 5, targetTile: null }));
+    expect(decoded!.setup.players).toEqual(withDoorActions.players);
+  });
+});

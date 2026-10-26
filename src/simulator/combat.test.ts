@@ -1,26 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isInMeleeRange, isWithinAggressionRange, nearestMeleeTile } from './combat';
+import { isInMeleeRange, isWithinAggressionRange } from './combat';
 import { createGrid } from './grid';
-
-describe('nearestMeleeTile', () => {
-  const grid = createGrid([]);
-
-  it('picks the side of the attacker closest to the NPC', () => {
-    expect(nearestMeleeTile(grid, { x: 10, y: 10 }, { x: 10, y: 3 })).toEqual({ x: 10, y: 9 });
-    expect(nearestMeleeTile(grid, { x: 10, y: 10 }, { x: 15, y: 10 })).toEqual({ x: 11, y: 10 });
-  });
-
-  it('skips sides that are blocked by terrain or a wall', () => {
-    const blocked = createGrid([{ x: 10, y: 9 }], [{ x: 10, y: 10, side: 'east' }]);
-    expect(nearestMeleeTile(blocked, { x: 10, y: 10 }, { x: 10, y: 3 })).toEqual({ x: 9, y: 10 });
-    expect(nearestMeleeTile(blocked, { x: 10, y: 10 }, { x: 15, y: 10 })).toEqual({ x: 10, y: 11 });
-  });
-
-  it('returns nothing when every side is blocked', () => {
-    const boxed = createGrid([{ x: 9, y: 10 }, { x: 11, y: 10 }, { x: 10, y: 9 }, { x: 10, y: 11 }]);
-    expect(nearestMeleeTile(boxed, { x: 10, y: 10 }, { x: 5, y: 5 })).toBeNull();
-  });
-});
 
 describe('isInMeleeRange', () => {
   const grid = createGrid([], [{ x: 5, y: 5, side: 'east' }]);

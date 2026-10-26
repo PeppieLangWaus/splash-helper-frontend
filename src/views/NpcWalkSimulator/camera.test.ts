@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitCamera, screenToWorld, zoomCameraAt, zoomLimits } from './camera';
+import { fitCamera, rotatePoint, rotationMatrix, screenToWorld, turnsForTop, visibleWorldBounds, zoomCameraAt, zoomLimits } from './camera';
 
 const noInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -58,5 +58,50 @@ describe('zoomLimits', () => {
   it('allows zooming far out from the fit and in well past it', () => {
     expect(zoomLimits({ zoom: 0.8, panX: 0, panY: 0 })).toEqual({ minZoom: 0.08000000000000002, maxZoom: 6 });
     expect(zoomLimits({ zoom: 3, panX: 0, panY: 0 }).maxZoom).toBe(12);
+  });
+});
+
+describe('rotated views', () => {
+  it.each([
+    ['north', { x: 0, y: -1 }],
+    ['east', { x: 1, y: 0 }],
+    ['south', { x: 0, y: 1 }],
+    ['west', { x: -1, y: 0 }],
+  ] as const)('draws the world %s direction upwards when it is the top', (top, directionInWorld) => {
+    expect(rotatePoint(turnsForTop(top), directionInWorld.x, directionInWorld.y)).toEqual({ x: 0, y: -1 });
+  });
+
+  it('screenToWorld undoes the rotation', () => {
+    const camera = { zoom: 2, panX: 10, panY: 20 };
+    for (const turns of [0, 1, 2, 3] as const) {
+      const world = { x: 7, y: -3 };
+      const rotated = rotatePoint(turns, world.x, world.y);
+      const screen = { x: rotated.x * camera.zoom + camera.panX, y: rotated.y * camera.zoom + camera.panY };
+      const back = screenToWorld(camera, screen.x, screen.y, turns);
+      expect(back.x).toBeCloseTo(world.x);
+      expect(back.y).toBeCloseTo(world.y);
+    }
+  });
+
+  it('builds a canvas matrix that agrees with rotatePoint', () => {
+    for (const turns of [0, 1, 2, 3] as const) {
+      const { a, b, c, d } = rotationMatrix(turns);
+      const rotated = rotatePoint(turns, 3, 5);
+      expect({ x: a * 3 + c * 5, y: b * 3 + d * 5 }).toEqual(rotated);
+    }
+  });
+
+  it('fits a wide world into a tall view once it is turned a quarter', () => {
+    const world = { x: 0, y: 0, width: 400, height: 100 };
+    const upright = fitCamera(500, 1000, world, noInsets, 0);
+    const turned = fitCamera(500, 1000, world, noInsets, 1);
+    expect(turned.zoom).toBeGreaterThan(upright.zoom);
+    expect(turned.zoom).toBe(2.5);
+  });
+
+  it('reports the world area behind the screen', () => {
+    const bounds = visibleWorldBounds({ zoom: 1, panX: 0, panY: 0 }, 200, 100, 1);
+    expect(bounds.right - bounds.left).toBe(100);
+    expect(bounds.bottom - bounds.top).toBe(200);
   });
 });

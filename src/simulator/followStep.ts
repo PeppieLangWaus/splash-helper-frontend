@@ -5,6 +5,11 @@ import type { Tile, TileBounds } from './tile';
 
 const MAX_PREDICTED_STEPS = 256;
 
+export interface MoveOptions {
+  bounds?: TileBounds;
+  opensDoors?: boolean;
+}
+
 export type FollowStep =
   | { kind: 'arrived' }
   | { kind: 'stuck' }
@@ -16,13 +21,13 @@ function canMoveOrthogonally(
   size: number,
   dx: number,
   dy: number,
-  bounds?: TileBounds,
+  { bounds, opensDoors = false }: MoveOptions,
 ): boolean {
   const destination = { x: southWest.x + dx, y: southWest.y + dy };
   return enteredTiles(southWest, destination, size).every(
     (tile) =>
-      isWalkableTerrain(grid, tile) &&
-      !isEdgeBlocked(grid, { x: tile.x - dx, y: tile.y - dy }, tile) &&
+      isWalkableTerrain(grid, tile, opensDoors) &&
+      !isEdgeBlocked(grid, { x: tile.x - dx, y: tile.y - dy }, tile, opensDoors) &&
       (bounds === undefined || isWithinBounds(bounds, tile)),
   );
 }
@@ -33,16 +38,17 @@ export function canStepThroughTerrain(
   size: number,
   dx: number,
   dy: number,
-  bounds?: TileBounds,
+  options: MoveOptions = {},
 ): boolean {
-  if (dx === 0 || dy === 0) return canMoveOrthogonally(grid, from, size, dx, dy, bounds);
+  if (dx === 0 || dy === 0) return canMoveOrthogonally(grid, from, size, dx, dy, options);
 
+  const diagonalOptions = { bounds: options.bounds };
   const viaHorizontalFirst =
-    canMoveOrthogonally(grid, from, size, dx, 0, bounds) &&
-    canMoveOrthogonally(grid, { x: from.x + dx, y: from.y }, size, 0, dy, bounds);
+    canMoveOrthogonally(grid, from, size, dx, 0, diagonalOptions) &&
+    canMoveOrthogonally(grid, { x: from.x + dx, y: from.y }, size, 0, dy, diagonalOptions);
   const viaVerticalFirst =
-    canMoveOrthogonally(grid, from, size, 0, dy, bounds) &&
-    canMoveOrthogonally(grid, { x: from.x, y: from.y + dy }, size, dx, 0, bounds);
+    canMoveOrthogonally(grid, from, size, 0, dy, diagonalOptions) &&
+    canMoveOrthogonally(grid, { x: from.x, y: from.y + dy }, size, dx, 0, diagonalOptions);
   return viaHorizontalFirst && viaVerticalFirst;
 }
 
@@ -57,7 +63,7 @@ export function nextFollowStep(
   from: Tile,
   size: number,
   target: Tile,
-  bounds?: TileBounds,
+  options: MoveOptions = {},
 ): FollowStep {
   const dx = target.x - from.x;
   const dy = target.y - from.y;
@@ -70,19 +76,19 @@ export function nextFollowStep(
   if (dy !== 0 && Math.max(Math.abs(dx), Math.abs(dy)) > 1) attempts.push([0, stepY]);
 
   for (const [attemptX, attemptY] of attempts) {
-    if (canStepThroughTerrain(grid, from, size, attemptX, attemptY, bounds)) {
+    if (canStepThroughTerrain(grid, from, size, attemptX, attemptY, options)) {
       return { kind: 'step', to: { x: from.x + attemptX, y: from.y + attemptY } };
     }
   }
   return { kind: 'stuck' };
 }
 
-export function predictPath(grid: TileGrid, from: Tile, size: number, waypoints: Tile[]): Tile[] {
+export function predictPath(grid: TileGrid, from: Tile, size: number, waypoints: Tile[], options: MoveOptions = {}): Tile[] {
   const path: Tile[] = [];
   let current = from;
   for (const waypoint of waypoints) {
     for (let steps = 0; steps < MAX_PREDICTED_STEPS; steps++) {
-      const step = nextFollowStep(grid, current, size, waypoint);
+      const step = nextFollowStep(grid, current, size, waypoint, options);
       if (step.kind === 'stuck') return path;
       if (step.kind === 'arrived') break;
       path.push(step.to);

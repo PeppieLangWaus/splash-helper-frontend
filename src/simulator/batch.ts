@@ -10,6 +10,7 @@ export interface BatchOptions {
   ticksPerRun: number;
   seed: number;
   targetTile?: Tile | null;
+  npcIndex?: number;
 }
 
 export interface TickSummary {
@@ -26,6 +27,7 @@ export interface TargetResult {
 }
 
 export interface BatchResult {
+  npcIndex: number;
   visits: Map<number, number>;
   runs: number;
   ticksSimulated: number;
@@ -67,6 +69,7 @@ function findMostVisited(visits: Map<number, number>): BatchResult['mostVisited'
 
 export function runBatch(setup: SimulationSetup, options: BatchOptions): BatchResult {
   const target = options.targetTile ?? null;
+  const reportedNpc = options.npcIndex ?? 0;
   const visits = new Map<number, number>();
   const firstDespawnTicks: number[] = [];
   const firstArrivalTicks: number[] = [];
@@ -84,15 +87,15 @@ export function runBatch(setup: SimulationSetup, options: BatchOptions): BatchRe
 
     for (let tick = 0; tick < options.ticksPerRun; tick++) {
       for (const event of advanceTick(state)) {
-        if (event.type === 'npc-blocked') blockedTicks += 1;
-        if (event.type === 'npc-despawned') {
+        if (event.type === 'npc-blocked' && event.npcIndex === reportedNpc) blockedTicks += 1;
+        if (event.type === 'npc-despawned' && event.npcIndex === reportedNpc) {
           despawns += 1;
           firstDespawnTick ??= state.tick;
         }
       }
       ticksSimulated += 1;
       for (const npc of state.npcs) {
-        if (isNpcDespawned(npc)) continue;
+        if (npc.index !== reportedNpc || isNpcDespawned(npc)) continue;
         const key = tileKey(npc.tile);
         visits.set(key, (visits.get(key) ?? 0) + 1);
         totalVisits += 1;
@@ -107,6 +110,7 @@ export function runBatch(setup: SimulationSetup, options: BatchOptions): BatchRe
   }
 
   return {
+    npcIndex: reportedNpc,
     visits,
     runs: options.runs,
     ticksSimulated,

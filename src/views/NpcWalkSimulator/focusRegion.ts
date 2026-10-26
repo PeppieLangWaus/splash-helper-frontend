@@ -20,9 +20,11 @@ export function focusTileBounds(setup: SimulationSetup): TileBounds {
   for (const npc of setup.npcs) {
     const reach = resolveNpcRanges(npc).aggressionRange + FOCUS_MARGIN;
     bounds = include(bounds, npc.spawn.x - reach, npc.spawn.x + reach, npc.spawn.y - reach, npc.spawn.y + reach);
+    if (npc.start) bounds = include(bounds, npc.start.x, npc.start.x, npc.start.y, npc.start.y);
   }
   for (const player of setup.players) bounds = include(bounds, player.tile.x - 1, player.tile.x + 1, player.tile.y - 1, player.tile.y + 1);
   for (const tile of setup.blockedTiles) bounds = include(bounds, tile.x, tile.x, tile.y, tile.y);
-  for (const wall of setup.walls ?? []) bounds = include(bounds, wall.x, wall.x + 1, wall.y, wall.y + 1);
+  for (const tile of [...(setup.diagonalWalls ?? []), ...(setup.diagonalDoors ?? [])]) bounds = include(bounds, tile.x, tile.x, tile.y, tile.y);
+  for (const wall of [...(setup.walls ?? []), ...(setup.doors ?? [])]) bounds = include(bounds, wall.x, wall.x + 1, wall.y, wall.y + 1);
   return bounds ?? { minX: -DEFAULT_FOCUS_HALF_SIZE, maxX: DEFAULT_FOCUS_HALF_SIZE, minY: -DEFAULT_FOCUS_HALF_SIZE, maxY: DEFAULT_FOCUS_HALF_SIZE };
 }

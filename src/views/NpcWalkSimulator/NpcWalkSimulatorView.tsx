@@ -1,28 +1,60 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { runBatch } from '../../simulator/batch';
 import type { BatchResult, TickSummary } from '../../simulator/batch';
 import { DEFAULT_WALK_RULES, SERVER_TICK_MS } from '../../simulator/rules';
-import { advanceTick, createSimulation, isNpcDespawned, isNpcInCombat, sendPlayerTo, setAttacksPaused } from '../../simulator/simulation';
-import type { NpcState, SimulationSetup, SimulationState } from '../../simulator/simulation';
+import {
+  advanceTick,
+  createSimulation,
+  isNpcDespawned,
+  isNpcFrozen,
+  isNpcInCombat,
+  isNpcStunned,
+  restoreSimulation,
+  sendPlayerTo,
+  setAttacksPaused,
+  setPlayerSpeed,
+  snapshotSimulation,
+} from '../../simulator/simulation';
+import type { NpcState, SimulationSetup, SimulationSnapshot, SimulationState } from '../../simulator/simulation';
 import { sameTile } from '../../simulator/tile';
 import type { Tile } from '../../simulator/tile';
+import CopyableField from '../../components/CopyableField';
 import { colors } from '../../theme';
 import BottomBar from './BottomBar';
-import type { Camera } from './camera';
+import type { DoorSwingChoice, WallHeight } from './BottomBar';
+import type { Camera, CompassDirection } from './camera';
+import Compass from './Compass';
+import { loadViewTop, saveViewTop } from './viewOrientation';
 import { tileKey } from '../../simulator/grid';
-import type { WallEdge } from '../../simulator/grid';
-import { applyEditorTool, withWalls } from './editorTools';
+import type { DiagonalSwing, DoorTarget } from '../../simulator/grid';
+import {
+  applyEditorTool,
+  findDoorTargetAt,
+  findNpcIndexAt,
+  withDiagonalDoors,
+  withDiagonalWalls,
+  withDoors,
+  withoutNpc,
+  withWalls,
+} from './editorTools';
 import type { EditorTool } from './editorTools';
 import { describeEvent } from './eventLog';
 import { PanelCard, PanelToggle } from './FloatingPanel';
 import type { PointerTarget } from './pointerTarget';
 import SimulatorCanvas from './SimulatorCanvas';
+import SequencePanel from './SequencePanel';
+import type { PickMode } from './SequencePanel';
 import SimulatorControls from './SimulatorControls';
+import { clearSavedScene, loadSavedScene, saveScene } from './sceneStorage';
+import { MAX_RECOMMENDED_SHARE_LENGTH, encodeSharedState, readSharedStateFromLocation, shareUrlFor } from './shareLink';
 import { buttonStyle, smallInputStyle } from './uiStyles';
 import { useLockedPageScroll, useNavBottom } from './useFullscreenLayout';
+import { EMPTY_BRUSH_LINE } from './wallLine';
+import type { BrushLine } from './wallLine';
 
-const MAX_LOGGED_EVENTS = 80;
+const MAX_LOGGED_EVENTS = 150;
+const MAX_REWIND_TICKS = 1000;
 const MAX_BATCH_TICKS = 5_000_000;
 
 const INITIAL_SETUP: SimulationSetup = {
@@ -33,14 +65,16 @@ const INITIAL_SETUP: SimulationSetup = {
   rules: DEFAULT_WALK_RULES,
 };
 
-type PanelId = 'rules' | 'view' | 'live' | 'heatmap' | 'log';
+type PanelId = 'rules' | 'sequence' | 'view' | 'live' | 'heatmap' | 'log' | 'share';
 
 const PANELS: ReadonlyArray<{ id: PanelId; glyph: string; title: string }> = [
   { id: 'rules', glyph: '⚙', title: 'Rules' },
+  { id: 'sequence', glyph: '⏱', title: 'Action sequence' },
   { id: 'view', glyph: '◐', title: 'Display' },
   { id: 'live', glyph: '◎', title: 'Live state' },
   { id: 'heatmap', glyph: '▦', title: 'Heatmap run' },
   { id: 'log', glyph: '☰', title: 'Event log' },
+  { id: 'share', glyph: '↗', title: 'Share' },
 ];
 
 interface LoggedEvent {
@@ -127,6 +161,16 @@ function HeatmapStats({ heatmap, targetTile, showHeatmap, onShowHeatmapChange }:
   );
 }
 
+function sameHoverTarget(a: PointerTarget | null, b: PointerTarget | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    sameTile(a.tile, b.tile) &&
+    a.isNearEdge === b.isNearEdge &&
+    a.nearestEdge.side === b.nearestEdge.side &&
+    sameTile(a.nearestEdge, b.nearestEdge)
+  );
+}
+
 function describeHoveredTile(tile: Tile, heatmap: BatchResult | null): string {
   const coordinates = `Tile (${tile.x}, ${tile.y})`;
   if (!heatmap) return coordinates;
@@ -136,6 +180,8 @@ function describeHoveredTile(tile: Tile, heatmap: BatchResult | null): string {
 
 function describeCombat(simulation: SimulationState, npc: NpcState): string {
   if (isNpcDespawned(npc)) return 'Despawned';
+  if (isNpcStunned(simulation, npc)) return `Stunned for ${npc.stunnedUntilTick - simulation.tick} more ticks`;
+  if (isNpcFrozen(simulation, npc)) return `Frozen for ${npc.frozenUntilTick - simulation.tick} more ticks`;
   if (isNpcInCombat(simulation, npc)) return npc.combatMode === 'none' ? 'In combat' : `In combat, ${npc.combatMode}`;
   return npc.recoveringFromCombat ? 'Standing still after combat' : 'Not in combat';
 }
@@ -161,11 +207,20 @@ export default function NpcWalkSimulatorView() {
   useLockedPageScroll();
   const navBottom = useNavBottom();
 
-  const [setup, setSetup] = useState<SimulationSetup>(INITIAL_SETUP);
-  const [seed, setSeed] = useState(randomSeed);
-  const [simulation, setSimulation] = useState(() => createSimulation(INITIAL_SETUP, seed));
+  const [sharedState] = useState(() => readSharedStateFromLocation() ?? loadSavedScene());
+  const [setup, setSetup] = useState<SimulationSetup>(sharedState?.setup ?? INITIAL_SETUP);
+  const [seed, setSeed] = useState(() => sharedState?.seed ?? randomSeed());
+  const [simulation, setSimulation] = useState(() => createSimulation(setup, seed));
   const [frame, setFrame] = useState(0);
+  const rewindHistory = useRef<SimulationSnapshot[]>([]);
+  const [rewindDepth, setRewindDepth] = useState(0);
   const [camera, setCamera] = useState<Camera | null>(null);
+  const [viewTop, setViewTop] = useState<CompassDirection>(loadViewTop);
+  const changeViewTop = useCallback((top: CompassDirection) => {
+    setViewTop(top);
+    saveViewTop(top);
+    setCamera(null);
+  }, []);
   const [events, setEvents] = useState<LoggedEvent[]>([]);
   const [tool, setTool] = useState<EditorTool>('wall');
   const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
@@ -179,25 +234,51 @@ export default function NpcWalkSimulatorView() {
   const [showAggressionRange, setShowAggressionRange] = useState(true);
   const [batchRuns, setBatchRuns] = useState(200);
   const [batchTicks, setBatchTicks] = useState(1000);
-  const [wallPreview, setWallPreview] = useState<WallEdge[]>([]);
-  const [targetTile, setTargetTile] = useState<Tile | null>(null);
-  const [hoverTile, setHoverTile] = useState<Tile | null>(null);
+  const [brushPreview, setBrushPreview] = useState<BrushLine>(EMPTY_BRUSH_LINE);
+  const [selectedNpcIndex, setSelectedNpcIndex] = useState(0);
+  const [wallHeight, setWallHeight] = useState<WallHeight>('full');
+  const [targetTile, setTargetTile] = useState<Tile | null>(sharedState?.targetTile ?? null);
+  const [doorSwing, setDoorSwing] = useState<DoorSwingChoice>({ hingeAtEnd: false, swingsHigh: false });
+  const [diagonalSwing, setDiagonalSwing] = useState<DiagonalSwing>('down');
+  const [hoverTarget, setHoverTarget] = useState<PointerTarget | null>(null);
+  const [walkTarget, setWalkTarget] = useState<Tile | null>(null);
+  const [doorTarget, setDoorTarget] = useState<DoorTarget | null>(null);
+  const [picking, setPicking] = useState<PickMode | null>(null);
   const [openPanels, setOpenPanels] = useState<ReadonlySet<PanelId>>(new Set());
 
   const rules = { ...DEFAULT_WALK_RULES, ...setup.rules };
-  const npc = simulation.npcs[0];
+  const activeNpcIndex = Math.min(selectedNpcIndex, setup.npcs.length - 1);
+  const npc = simulation.npcs[activeNpcIndex];
+  const selectedPlayer = selectedPlayerId === null ? undefined : simulation.players.find((player) => player.id === selectedPlayerId);
 
   function rebuild(nextSetup: SimulationSetup, nextSeed: number) {
     setSetup(nextSetup);
     setSeed(nextSeed);
     setSimulation(createSimulation(nextSetup, nextSeed));
+    rewindHistory.current = [];
+    setRewindDepth(0);
     setEvents([]);
     setHeatmap(null);
     setSelectedPlayerId(null);
     setFrame((previous) => previous + 1);
   }
 
+  const encodedShare = useMemo(() => encodeSharedState({ setup, seed, targetTile }), [setup, seed, targetTile]);
+  const isShareTooLong = encodedShare.length > MAX_RECOMMENDED_SHARE_LENGTH;
+
+  useEffect(() => {
+    saveScene(encodedShare);
+  }, [encodedShare]);
+
+  useEffect(() => {
+    if (isShareTooLong) return;
+    window.history.replaceState(window.history.state, '', shareUrlFor(encodedShare));
+  }, [encodedShare, isShareTooLong]);
+
   const stepSimulation = useCallback(() => {
+    rewindHistory.current.push(snapshotSimulation(simulation));
+    if (rewindHistory.current.length > MAX_REWIND_TICKS) rewindHistory.current.shift();
+    setRewindDepth(rewindHistory.current.length);
     const tickEvents = advanceTick(simulation);
     const logged = tickEvents
       .filter((event) => event.type !== 'npc-moved')
@@ -207,6 +288,17 @@ export default function NpcWalkSimulatorView() {
     }
     setFrame((previous) => previous + 1);
   }, [simulation]);
+
+  function stepBack() {
+    const snapshot = rewindHistory.current.pop();
+    if (!snapshot) return;
+    const restored = restoreSimulation(snapshot);
+    setIsPlaying(false);
+    setSimulation(restored);
+    setRewindDepth(rewindHistory.current.length);
+    setEvents((previous) => previous.filter((event) => Math.floor(event.key / 100) <= restored.tick));
+    setFrame((previous) => previous + 1);
+  }
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -225,12 +317,38 @@ export default function NpcWalkSimulatorView() {
 
   function handlePointerTarget(target: PointerTarget, isDragContinuation: boolean, isEraseModifier: boolean) {
     const { tile } = target;
+    if (picking === 'walk') {
+      if (!isDragContinuation) {
+        setWalkTarget(tile);
+        setPicking(null);
+      }
+      return;
+    }
+    if (picking === 'door') {
+      const clicked = isDragContinuation ? null : findDoorTargetAt(setup, target);
+      if (clicked) {
+        setDoorTarget(clicked);
+        setPicking(null);
+      }
+      return;
+    }
     const activeTool: EditorTool = isEraseModifier ? 'erase' : tool;
     if (activeTool === 'target') {
       if (!isDragContinuation) setTargetTile(tile);
       return;
     }
+    if ((activeTool === 'door' || activeTool === 'diagonal-door') && isDragContinuation) return;
     if (activeTool === 'erase' && targetTile && sameTile(targetTile, tile)) setTargetTile(null);
+
+    if (activeTool === 'npc-move' || activeTool === 'npc-spawn') {
+      const liveNpc = simulation.npcs.find((candidate) => sameTile(candidate.tile, tile));
+      const indexHere = liveNpc ? liveNpc.index : findNpcIndexAt(setup, tile);
+      if (indexHere !== null) {
+        setSelectedNpcIndex(indexHere);
+        return;
+      }
+    }
+
     if (activeTool === 'move-player') {
       if (isDragContinuation) return;
       const playerHere = simulation.players.find((player) => sameTile(player.tile, tile));
@@ -242,13 +360,48 @@ export default function NpcWalkSimulatorView() {
       }
       return;
     }
-    const nextSetup = applyEditorTool(setup, activeTool, target);
+
+    const nextSetup = applyEditorTool(setup, activeTool, target, { low: wallHeight === 'low', selectedNpc: activeNpcIndex, doorSwing, diagonalSwing });
+    if (nextSetup === setup) return;
+    if (activeTool === 'npc-add') setSelectedNpcIndex(nextSetup.npcs.length - 1);
+    rebuild(nextSetup, seed);
+  }
+
+  function commitBrush(line: BrushLine) {
+    const nextSetup =
+      tool === 'door'
+        ? withDiagonalDoors(
+            withDoors(setup, line.edges, doorSwing),
+            line.diagonals.map((diagonal) => ({ ...diagonal, open: false, swing: diagonalSwing })),
+          )
+        : withDiagonalWalls(withWalls(setup, line.edges, wallHeight === 'low'), line.diagonals, wallHeight === 'low');
     if (nextSetup !== setup) rebuild(nextSetup, seed);
   }
 
-  function commitWalls(edges: WallEdge[]) {
-    const nextSetup = withWalls(setup, edges);
+  function removeSelectedNpc() {
+    const nextSetup = withoutNpc(setup, activeNpcIndex);
     if (nextSetup !== setup) rebuild(nextSetup, seed);
+  }
+
+  function togglePlayerSpeed() {
+    if (!selectedPlayer) return;
+    const nextSpeed = selectedPlayer.speed === 2 ? 1 : 2;
+    setPlayerSpeed(simulation, selectedPlayer.id, nextSpeed);
+    setSetup({
+      ...setup,
+      players: setup.players.map((player, index) => (index === selectedPlayer.id ? { ...player, speed: nextSpeed } : player)),
+    });
+    setFrame((previous) => previous + 1);
+  }
+
+  function startNewScene() {
+    clearSavedScene();
+    setTargetTile(null);
+    setWalkTarget(null);
+    setDoorTarget(null);
+    setSelectedNpcIndex(0);
+    setCamera(null);
+    rebuild(INITIAL_SETUP, randomSeed());
   }
 
   function toggleAttacksPaused(paused: boolean) {
@@ -259,7 +412,7 @@ export default function NpcWalkSimulatorView() {
   function runHeatmap() {
     const runs = Math.max(1, Math.min(batchRuns, 5000));
     const ticksPerRun = Math.max(1, Math.min(batchTicks, Math.floor(MAX_BATCH_TICKS / runs)));
-    setHeatmap(runBatch(setup, { runs, ticksPerRun, seed, targetTile }));
+    setHeatmap(runBatch(setup, { runs, ticksPerRun, seed, targetTile, npcIndex: activeNpcIndex }));
     setShowHeatmap(true);
     setIsPlaying(false);
   }
@@ -267,7 +420,27 @@ export default function NpcWalkSimulatorView() {
   const elapsedSeconds = (simulation.tick * SERVER_TICK_MS) / 1000;
 
   const panelBodies: Record<PanelId, ReactNode> = {
-    rules: <SimulatorControls setup={setup} rules={rules} onSetupChange={(next) => rebuild(next, seed)} />,
+    rules: (
+      <SimulatorControls
+        setup={setup}
+        rules={rules}
+        npcIndex={activeNpcIndex}
+        onSelectNpc={setSelectedNpcIndex}
+        onRemoveNpc={removeSelectedNpc}
+        onSetupChange={(next) => rebuild(next, seed)}
+      />
+    ),
+    sequence: (
+      <SequencePanel
+        setup={setup}
+        currentTick={simulation.tick}
+        walkTarget={walkTarget}
+        doorTarget={doorTarget}
+        picking={picking}
+        onPick={setPicking}
+        onSetupChange={(next) => rebuild(next, seed)}
+      />
+    ),
     view: (
       <>
         <Checkbox label="Wander range" checked={showWanderRange} onChange={setShowWanderRange} />
@@ -285,11 +458,25 @@ export default function NpcWalkSimulatorView() {
     live: (
       <>
         <StatRow label="Tick" value={`${simulation.tick} (${elapsedSeconds.toFixed(1)} s)`} />
-        <StatRow label="NPC" value={isNpcDespawned(npc) ? 'Despawned' : formatTile(npc.tile)} />
+        <StatRow label="Showing" value={simulation.npcs.length > 1 ? `NPC ${activeNpcIndex}` : 'NPC'} />
+        <StatRow label="Position" value={isNpcDespawned(npc) ? 'Despawned' : formatTile(npc.tile)} />
+        <StatRow label="Spawn" value={formatTile(npc.spawn)} />
         <StatRow label="Destination" value={npc.destination ? formatTile(npc.destination) : 'Idle'} />
         <StatRow label="Blocked for" value={`${npc.blockedTicks} ticks`} />
         <StatRow label="Combat" value={describeCombat(simulation, npc)} />
         <StatRow label="Ranges (wander / max / aggression)" value={`${npc.wanderRange} / ${npc.maxRange} / ${npc.aggressionRange}`} />
+        {simulation.npcs.length > 1 && (
+          <>
+            <Hint>All NPCs</Hint>
+            {simulation.npcs.map((other) => (
+              <StatRow
+                key={other.index}
+                label={`NPC ${other.index}`}
+                value={isNpcDespawned(other) ? 'Despawned' : `${formatTile(other.tile)} · ${describeCombat(simulation, other)}`}
+              />
+            ))}
+          </>
+        )}
       </>
     ),
     heatmap: (
@@ -329,6 +516,25 @@ export default function NpcWalkSimulatorView() {
         {heatmap && <HeatmapStats heatmap={heatmap} targetTile={targetTile} showHeatmap={showHeatmap} onShowHeatmapChange={setShowHeatmap} />}
       </>
     ),
+    share: (
+      <>
+        <CopyableField
+          label="Link to this setup"
+          value={shareUrlFor(encodedShare)}
+          hint="Opens with the same walls, obstacles, players and their action sequences, NPC ranges, rules, seed and target tile, starting from tick 0. The address bar keeps updating as you edit, so you can also copy it from there."
+        />
+        <button type="button" style={buttonStyle(false)} onClick={startNewScene} title="Clears the saved scene and starts again with one NPC">
+          Start a new scene
+        </button>
+        <Hint>Every edit is saved in this browser, so reloading the page brings your scene back.</Hint>
+        {isShareTooLong && (
+          <Hint>
+            This setup is too large for a reliable link, so the address bar is no longer updated. Remove some walls or obstacles
+            to share it.
+          </Hint>
+        )}
+      </>
+    ),
     log: (
       <div style={{ maxHeight: 240, overflowY: 'auto', fontSize: '0.78rem', color: colors.textMuted, display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
         {events.length === 0 ? (
@@ -354,14 +560,15 @@ export default function NpcWalkSimulatorView() {
       }}
     >
       <SimulatorCanvas
+        top={viewTop}
         frame={frame}
         camera={camera}
         onCameraChange={setCamera}
         onPointerTarget={handlePointerTarget}
-        onHoverTile={(tile) => setHoverTile((previous) => (previous && tile && sameTile(previous, tile) ? previous : tile))}
-        isWallTool={tool === 'wall'}
-        onWallPreview={setWallPreview}
-        onWallCommit={commitWalls}
+        onHoverTarget={(target) => setHoverTarget((previous) => (sameHoverTarget(previous, target) ? previous : target))}
+        isBrushTool={tool === 'wall' || tool === 'door'}
+        onBrushPreview={setBrushPreview}
+        onBrushCommit={commitBrush}
         view={{
           simulation,
           setup,
@@ -372,10 +579,22 @@ export default function NpcWalkSimulatorView() {
           showMaxRange,
           showAggressionRange,
           selectedPlayerId,
-          wallPreview,
+          brushPreview,
+          brushPreviewKind: tool === 'door' ? 'door' : 'wall',
+          brushPreviewLow: wallHeight === 'low',
+          doorSwing,
+          diagonalSwing,
+          doorHoverEdge: tool === 'door' && hoverTarget?.isNearEdge ? hoverTarget.nearestEdge : null,
+          doorHoverDiagonal:
+            tool === 'door' && hoverTarget && !hoverTarget.isNearEdge
+              ? { ...hoverTarget.tile, orientation: hoverTarget.nearestDiagonal }
+              : null,
+          selectedNpcIndex: activeNpcIndex,
           targetTile,
         }}
       />
+
+      <Compass top={viewTop} onTopChange={changeViewTop} />
 
       <div
         style={{
@@ -389,7 +608,7 @@ export default function NpcWalkSimulatorView() {
       >
         <Hint>
           Scroll to zoom · right or middle drag, or Space + drag, to pan · Ctrl + click erases
-          {hoverTile ? ` · ${describeHoveredTile(hoverTile, heatmap)}` : ''}
+          {hoverTarget ? ` · ${describeHoveredTile(hoverTarget.tile, heatmap)}` : ''}
         </Hint>
       </div>
 
@@ -436,6 +655,9 @@ export default function NpcWalkSimulatorView() {
           setIsPlaying(false);
           stepSimulation();
         }}
+        onStepBack={stepBack}
+        canStepBack={rewindDepth > 0}
+        tick={simulation.tick}
         onReset={() => {
           setIsPlaying(false);
           rebuild(setup, seed);
@@ -443,6 +665,14 @@ export default function NpcWalkSimulatorView() {
         speed={speed}
         onSpeedChange={setSpeed}
         onFitView={() => setCamera(null)}
+        wallHeight={wallHeight}
+        onWallHeightChange={setWallHeight}
+        doorSwing={doorSwing}
+        onDoorSwingChange={setDoorSwing}
+        diagonalSwing={diagonalSwing}
+        onDiagonalSwingChange={setDiagonalSwing}
+        selectedPlayerSpeed={selectedPlayer ? selectedPlayer.speed : null}
+        onTogglePlayerSpeed={togglePlayerSpeed}
       />
     </div>
   );

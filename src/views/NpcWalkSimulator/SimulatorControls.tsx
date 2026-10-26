@@ -59,6 +59,9 @@ function Field({ label, children }: FieldProps) {
 interface Props {
   setup: SimulationSetup;
   rules: WalkRules;
+  npcIndex: number;
+  onSelectNpc: (index: number) => void;
+  onRemoveNpc: () => void;
   onSetupChange: (next: SimulationSetup) => void;
 }
 
@@ -67,8 +70,8 @@ function toNumber(value: string): number | null {
   return value.trim() === '' || Number.isNaN(parsed) ? null : parsed;
 }
 
-export default function SimulatorControls({ setup, rules, onSetupChange }: Props) {
-  const npc = setup.npcs[0];
+export default function SimulatorControls({ setup, rules, npcIndex, onSelectNpc, onRemoveNpc, onSetupChange }: Props) {
+  const npc = setup.npcs[npcIndex];
   const wanderRange = npc.wanderRange ?? DEFAULT_WANDER_RANGE;
   const maxRange = npc.maxRange ?? wanderRange + MAX_RANGE_OVER_WANDER_RANGE;
   const aggressionRange = npc.aggressionRange ?? maxRange + AGGRESSION_RANGE_OVER_MAX_RANGE;
@@ -78,11 +81,39 @@ export default function SimulatorControls({ setup, rules, onSetupChange }: Props
   }
 
   function changeNpc(patch: Partial<NpcSetup>) {
-    onSetupChange({ ...setup, npcs: setup.npcs.map((existing, index) => (index === 0 ? { ...existing, ...patch } : existing)) });
+    onSetupChange({ ...setup, npcs: setup.npcs.map((existing, index) => (index === npcIndex ? { ...existing, ...patch } : existing)) });
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+      <Field label="Selected NPC">
+        <span style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+          <select
+            style={{ ...inputStyle, width: 'auto' }}
+            value={npcIndex}
+            onChange={(event) => onSelectNpc(Number(event.target.value))}
+          >
+            {setup.npcs.map((_, index) => (
+              <option key={index} value={index}>
+                NPC {index}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            style={presetButtonStyle}
+            disabled={setup.npcs.length <= 1}
+            title="Removes the selected NPC. Players splashing it stop attacking."
+            onClick={onRemoveNpc}
+          >
+            Remove
+          </button>
+        </span>
+      </Field>
+      <span style={{ color: colors.textFaint, fontSize: '0.75rem' }}>
+        The ranges and respawn delay below belong to the selected NPC. Use the Add NPC tool to add more.
+      </span>
+
       <Field label="Wander range (tiles)">
         <input
           type="number"

@@ -10,6 +10,42 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-10-26
+### Changed
+- NPC walk simulator: edge doors are now wall pieces that swing open 90 degrees about a hinge, one way only. Closed, a door blocks its own edge; open, it lies along the perpendicular edge at the hinge and blocks that instead (for movement, melee and line of sight). The bar has Hinge and Opens toward buttons for new doors, and the placement preview and placed doors show the hinge, the swing arc and the open position. Diagonal doors block a whole tile and swing 90 degrees into the tile above, below, left or right of where they closed (chosen with the Diagonal opens button), turning to the perpendicular diagonal about the matching corner. Open, they block that neighbouring tile instead.
+- NPC walk simulator: a splasher that is out of range or has no line of sight now paths toward the knight's tile and only checks its range at the start of each tick, so a running splasher (2 tiles a tick) can overshoot the edge of its range. Clicked and sequenced walks still end exactly on their tile.
+
+### Fixed
+- NPC walk simulator: a chasing NPC that stands beside its target with a wall or door between them now stays where it is (keeping its aggro) instead of shuffling back and forth between two tiles. It counts as arrived once it is orthogonally next to the target as if nothing were in the way.
+- NPC walk simulator: a binding spell now takes one tick to cast instead of keeping the player busy for its 5-tick casting speed. The player can walk, click doors or sequence an attack right after; the casting speed only delays the next spell or attack. Shoves still keep the player busy for 5 ticks.
+- NPC walk simulator: a chasing NPC now chooses its destination the way the wiki describes for walking to an entity, but as if nothing were in the way: every tile beside the target is requested and the one with the shortest path across open ground wins, with ties going to the first found in the order west, east, south, north, south-west, south-east, north-west, north-east. It then walks there with the simple diagonal-then-straight steps, so walls and obstacles can still leave it stuck, and the chase line on the map shows that destination.
+- NPC walk simulator: an NPC chasing a player now follows them onto the aggression range tiles just past its max range instead of getting stuck at the edge. The NPC keeps its aggro for as long as that player stays inside the aggression range, even without being hit again (until another player attacks it), and loses it the moment the player steps out, so it stops chasing and goes back to wandering (once it has stood still for the usual few ticks).
+- NPC walk simulator: a walk, door click, shove or attack sequenced on the tick a binding spell would land no longer cancels the spell; it lands first, then the player carries on (as for autocast attacks).
+- NPC walk simulator: a player who walks onto the tile a diagonal door is about to fill (the door's old tile when closing it) now triggers the door on the tick they arrive and stays on that tile, then steps off diagonally on the next tick. Orders sequenced while a door click is in progress (including that step-off) now wait until it has finished instead of cancelling it, and start on the tick after. A player who was already standing on that tile when the door was clicked still steps off it on the tick the door toggles.
+
+### Added
+- NPC walk simulator: the event log now lists every tile a player passes through on a tick, for example "Player 0 moves (17, 0) → (18, 0)", and the map draws that path as a dashed line with a dot on each tile before the one the player ends on, so a running player's steps are visible.
+- NPC walk simulator: a Step back button next to Step goes back one tick, as far as the last 1000 ticks, and the bottom bar now shows the current tick. Stepping back also takes the undone ticks out of the event log and pauses playback; resetting or editing the scene clears the history.
+- NPC walk simulator: a compass in the top-left lets you choose which compass direction is at the top of the map (north, east, south or west), for scenes modelled on a place that is turned in the game. It only turns the view; walls, doors, movement rules and share links are unchanged, so scenes keep their meaning. The choice is remembered in your browser, the map refits when it changes, and the numbers on players and NPCs stay upright.
+- NPC walk simulator: players can be given an action sequence in the new Action sequence menu. Each action runs on its own tick, either an attack on an NPC or a walk to a tile. An attack stops the player, the first spell lands the next tick, and it autocasts until the player walks, so a second attack can't be sequenced while one is going; walking cancels the autocast (a spell due that tick still lands). Players can also shove an NPC with the dragon spear special: they walk next to it, push it one tile straight back (slipping diagonally past a single obstacle when pushed east or west) and stun it for 5 ticks. The player is busy for 5 ticks, and a stunned, still-immune or larger-than-one-tile NPC can't be shoved. Players can also cast Bind, Snare and Entangle, freezing the NPC in place for 8, 16 or 24 ticks (14, 22 or 30 with the new per-player swampbark toggle). A frozen NPC can't be frozen again, can't be bound for 5 ticks after a shove stun wears off, and the freeze shows as a blue ring. Players can also be told to open or close a door, edge or diagonal (pick it on the map). A diagonal door is used from the four tiles around the tile it currently stands in, which changes when it swings open, and otherwise follows the same timing. A player standing on the tile the door will fill (the tile it swings into when opening, its own tile when closing) steps off to a diagonal tile on the tick the door toggles. From the door's tile or beside it, or across it, the door toggles the tick after the click; from a diagonal or the tile behind the open door the player first walks a tile and the door toggles a tick later; from straight behind a closed door it opens the tick after the click and the player arrives a tick after that. NPCs can be sequenced too: each walk order sends the NPC to a tile by its usual simple pathing and is ignored while it is in combat or despawned. Sequences are saved in the share link, and the event log shows each action as it happens.
+
+## [0.46.0] - 2026-10-26
+### Added
+- NPC walk simulator: splashers now walk to the nearest tile that has range and line of sight to their target knight, and keep following it as it moves or retreats. They finish a clicked route first, and blockers and paused attacks never move.
+- NPC walk simulator: attacks are drawn on the tick they fire, as a bolt from the splasher to the knight with a burst that fades over the next tick.
+
+## [0.45.3] - 2026-10-26
+### Fixed
+- NPC walk simulator: an NPC that starts (or is pulled) outside its max range can now retreat. It moves away from the attacker and diagonally back toward the range first, then straight, and never steps further outside the range.
+
+## [0.45.2] - 2026-10-26
+### Fixed
+- NPC walk simulator: the shareable link and address-bar URL no longer stop working once a scene has a few hundred walls or obstacles. Links now store runs of adjacent tiles compactly, so large rooms and long walls fit; older links still open.
+
+## [0.45.1] - 2026-10-25
+### Fixed
+- Gear picker: signed-in users can keep multiple saved loadouts. A "Your loadouts" dropdown switches between them or starts a new one, instead of every Save overwriting the last loadout the picker reopened on.
+
 ## [0.45.0] - 2026-10-25
 ### Added
 - NPC walk simulator: a Target tile tool marks a tile, and a heatmap run reports how often the NPC reaches it and how long it takes (median, mean and 90th percentile).

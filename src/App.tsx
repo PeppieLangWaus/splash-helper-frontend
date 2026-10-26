@@ -136,7 +136,7 @@ function introForView(view: View) {
       return (
         <>
           This <strong>simulates how an OSRS NPC walks around its spawn</strong>, such as a Knight of Ardougne, and how it reacts
-          when a player splashes it. Place walls, obstacles, players, blockers and splashers with the tools at the bottom, then press
+          when a player splashes it. Place NPCs (as many as you like, each with its own ranges), walls, doors, obstacles, players, blockers and splashers with the tools at the bottom (the Wall and Door brushes draw straight or diagonal pieces depending on how you drag, and walls can be full or low barriers you can cast spells over; players run two tiles a tick unless set to walk). Every edit is saved in your browser, then press
           Play to watch it tick by tick, or run thousands of ticks in the <strong>Heatmap run</strong> menu to see where it ends up and
           when a stuck NPC despawns. Scroll to zoom, drag with the right or middle button to pan, and hold Ctrl while clicking to erase.
           Rules follow <a href="https://osrs-docs.com/">osrs-docs.com</a> and the{' '}

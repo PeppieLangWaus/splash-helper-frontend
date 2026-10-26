@@ -61,3 +61,37 @@ describe('hasLineOfSight', () => {
     expect(hasLineOfSightToFootprint(grid, { x: 5, y: 5 }, { x: 10, y: 5 }, 1)).toBe(false);
   });
 });
+
+describe('doors and line of sight', () => {
+  it('is blocked by a closed door but not by an open one', () => {
+    const closed = createGrid([], [], [{ x: 9, y: 5, side: 'east', open: false }]);
+    const open = createGrid([], [], [{ x: 9, y: 5, side: 'east', open: true }]);
+    expect(hasLineOfSight(closed, { x: 5, y: 5 }, { x: 15, y: 5 })).toBe(false);
+    expect(hasLineOfSight(open, { x: 5, y: 5 }, { x: 15, y: 5 })).toBe(true);
+  });
+});
+
+describe('diagonal doors and line of sight', () => {
+  it('is blocked by a closed diagonal door tile but not an open one', () => {
+    const closed = createGrid([], [], [], [{ x: 9, y: 5, orientation: 'slash', open: false }]);
+    const open = createGrid([], [], [], [{ x: 9, y: 5, orientation: 'slash', open: true }]);
+    expect(hasLineOfSight(closed, { x: 5, y: 5 }, { x: 15, y: 5 })).toBe(false);
+    expect(hasLineOfSight(open, { x: 5, y: 5 }, { x: 15, y: 5 })).toBe(true);
+  });
+});
+
+describe('low barriers and line of sight', () => {
+  it('does not block sight, unlike a full wall on the same edge', () => {
+    const barrier = createGrid([], [{ x: 9, y: 5, side: 'east', low: true }]);
+    const wall = createGrid([], [{ x: 9, y: 5, side: 'east' }]);
+    expect(hasLineOfSight(barrier, { x: 5, y: 5 }, { x: 15, y: 5 })).toBe(true);
+    expect(hasLineOfSight(wall, { x: 5, y: 5 }, { x: 15, y: 5 })).toBe(false);
+  });
+
+  it('does not block sight across a low diagonal wall tile', () => {
+    const low = createGrid([], [], [], [], [{ x: 9, y: 5 }]);
+    const full = createGrid([{ x: 9, y: 5 }]);
+    expect(hasLineOfSight(low, { x: 5, y: 5 }, { x: 15, y: 5 })).toBe(true);
+    expect(hasLineOfSight(full, { x: 5, y: 5 }, { x: 15, y: 5 })).toBe(false);
+  });
+});

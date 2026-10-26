@@ -80,3 +80,24 @@ describe('runBatch', () => {
     expect(result.combatTicks).toBeGreaterThan(result.totalVisits * 0.5);
   });
 });
+
+describe('runBatch with several NPCs', () => {
+  it('reports only the NPC it is asked about', () => {
+    const setup = openSetup({
+      npcs: [
+        { spawn: { x: 0, y: 0 }, wanderRange: 2 },
+        { spawn: { x: 100, y: 100 }, wanderRange: 2 },
+      ],
+    });
+    const first = runBatch(setup, { runs: 10, ticksPerRun: 100, seed: 1, npcIndex: 0 });
+    const second = runBatch(setup, { runs: 10, ticksPerRun: 100, seed: 1, npcIndex: 1 });
+
+    expect(first.npcIndex).toBe(0);
+    expect(second.npcIndex).toBe(1);
+    expect(first.totalVisits).toBe(1000);
+    expect(second.totalVisits).toBe(1000);
+    expect([...first.visits.keys()].every((key) => key !== tileKey({ x: 100, y: 100 }))).toBe(true);
+    expect(second.visits.get(tileKey({ x: 100, y: 100 }))).toBeGreaterThan(0);
+    expect(first.visits.get(tileKey({ x: 100, y: 100 }))).toBeUndefined();
+  });
+});

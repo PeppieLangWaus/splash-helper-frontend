@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
-import { fitCamera, screenToWorld, zoomCameraAt, zoomLimits } from './camera';
-import type { Camera } from './camera';
-import type { WallEdge } from '../../simulator/grid';
-import type { Tile } from '../../simulator/tile';
+import { fitCamera, rotationMatrix, screenToWorld, turnsForTop, visibleWorldBounds, zoomCameraAt, zoomLimits } from './camera';
+import type { Camera, CompassDirection } from './camera';
 import { CELL_SIZE, drawSimulation } from './drawSimulation';
 import type { SimulationView } from './drawSimulation';
 import { focusTileBounds } from './focusRegion';
 import { pointerTargetFromWorldPoint } from './pointerTarget';
 import type { PointerTarget } from './pointerTarget';
-import { vertexFromWorldPoint, wallLineEdges } from './wallLine';
-import type { Vertex } from './wallLine';
+import { EMPTY_BRUSH_LINE, brushLine, isEmptyBrushLine, vertexFromWorldPoint } from './wallLine';
+import type { BrushLine, Vertex } from './wallLine';
 import { colors } from '../../theme';
 
 const WHEEL_ZOOM_SPEED = 0.0015;
@@ -20,20 +18,21 @@ const MIDDLE_BUTTON = 1;
 const RIGHT_BUTTON = 2;
 
 interface Props {
-  view: Omit<SimulationView, 'viewport' | 'zoom'>;
+  view: Omit<SimulationView, 'viewport' | 'zoom' | 'turns'>;
+  top: CompassDirection;
   frame: number;
   camera: Camera | null;
   onCameraChange: (camera: Camera | null) => void;
   onPointerTarget: (target: PointerTarget, isDragContinuation: boolean, isEraseModifier: boolean) => void;
-  onHoverTile: (tile: Tile | null) => void;
-  isWallTool: boolean;
-  onWallPreview: (edges: WallEdge[]) => void;
-  onWallCommit: (edges: WallEdge[]) => void;
+  onHoverTarget: (target: PointerTarget | null) => void;
+  isBrushTool: boolean;
+  onBrushPreview: (line: BrushLine) => void;
+  onBrushCommit: (line: BrushLine) => void;
 }
 
-interface WallDrag {
+interface BrushDrag {
   start: Vertex;
-  fallbackEdge: WallEdge;
+  downTarget: PointerTarget;
 }
 
 interface PanDrag {
@@ -49,31 +48,39 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export default function SimulatorCanvas({
   view,
+  top,
   frame,
   camera: cameraOverride,
   onCameraChange,
   onPointerTarget,
-  onHoverTile,
-  isWallTool,
-  onWallPreview,
-  onWallCommit,
+  onHoverTarget,
+  isBrushTool,
+  onBrushPreview,
+  onBrushCommit,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const isPaintingRef = useRef(false);
   const panDragRef = useRef<PanDrag | null>(null);
-  const wallDragRef = useRef<WallDrag | null>(null);
+  const brushDragRef = useRef<BrushDrag | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [isSpaceHeld, setIsSpaceHeld] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
 
+  const turns = turnsForTop(top);
   const focus = focusTileBounds(view.setup);
-  const fit = fitCamera(size.width, size.height, {
-    x: focus.minX * CELL_SIZE,
-    y: -(focus.maxY + 1) * CELL_SIZE,
-    width: (focus.maxX - focus.minX + 1) * CELL_SIZE,
-    height: (focus.maxY - focus.minY + 1) * CELL_SIZE,
-  });
+  const fit = fitCamera(
+    size.width,
+    size.height,
+    {
+      x: focus.minX * CELL_SIZE,
+      y: -(focus.maxY + 1) * CELL_SIZE,
+      width: (focus.maxX - focus.minX + 1) * CELL_SIZE,
+      height: (focus.maxY - focus.minY + 1) * CELL_SIZE,
+    },
+    undefined,
+    turns,
+  );
   const camera = cameraOverride ?? fit;
   const { minZoom, maxZoom } = zoomLimits(fit);
 
@@ -136,25 +143,16 @@ export default function SimulatorCanvas({
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.fillStyle = colors.bg;
     context.fillRect(0, 0, canvas.width, canvas.height);
-    context.setTransform(
-      camera.zoom * pixelRatio,
-      0,
-      0,
-      camera.zoom * pixelRatio,
-      camera.panX * pixelRatio,
-      camera.panY * pixelRatio,
-    );
+    const scale = camera.zoom * pixelRatio;
+    const { a, b, c, d } = rotationMatrix(turns);
+    context.setTransform(a * scale, b * scale, c * scale, d * scale, camera.panX * pixelRatio, camera.panY * pixelRatio);
     drawSimulation(context, {
       ...view,
       zoom: camera.zoom,
-      viewport: {
-        left: -camera.panX / camera.zoom,
-        top: -camera.panY / camera.zoom,
-        right: (size.width - camera.panX) / camera.zoom,
-        bottom: (size.height - camera.panY) / camera.zoom,
-      },
+      turns,
+      viewport: visibleWorldBounds(camera, size.width, size.height, turns),
     });
-  }, [view, frame, camera, size]);
+  }, [view, frame, camera, size, turns]);
 
   function localPoint(event: PointerEvent<HTMLCanvasElement>): { x: number; y: number } {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -163,7 +161,7 @@ export default function SimulatorCanvas({
 
   function worldPoint(event: PointerEvent<HTMLCanvasElement>): { x: number; y: number } {
     const point = localPoint(event);
-    return screenToWorld(camera, point.x, point.y);
+    return screenToWorld(camera, point.x, point.y, turns);
   }
 
   function targetUnderPointer(event: PointerEvent<HTMLCanvasElement>): PointerTarget {
@@ -171,9 +169,9 @@ export default function SimulatorCanvas({
     return pointerTargetFromWorldPoint(world.x, world.y);
   }
 
-  function wallEdgesToPointer(drag: WallDrag, event: PointerEvent<HTMLCanvasElement>): WallEdge[] {
+  function brushLineToPointer(drag: BrushDrag, event: PointerEvent<HTMLCanvasElement>): BrushLine {
     const world = worldPoint(event);
-    return wallLineEdges(drag.start, vertexFromWorldPoint(world.x, world.y));
+    return brushLine(drag.start, vertexFromWorldPoint(world.x, world.y));
   }
 
   function handlePointerDown(event: PointerEvent<HTMLCanvasElement>) {
@@ -194,9 +192,9 @@ export default function SimulatorCanvas({
     if (cameraOverride === null && size.width > 0) onCameraChange(camera);
     const isEraseModifier = event.ctrlKey || event.metaKey;
     const target = targetUnderPointer(event);
-    if (isWallTool && !isEraseModifier) {
+    if (isBrushTool && !isEraseModifier) {
       const world = worldPoint(event);
-      wallDragRef.current = { start: vertexFromWorldPoint(world.x, world.y), fallbackEdge: target.nearestEdge };
+      brushDragRef.current = { start: vertexFromWorldPoint(world.x, world.y), downTarget: target };
       return;
     }
     isPaintingRef.current = true;
@@ -204,7 +202,7 @@ export default function SimulatorCanvas({
   }
 
   function handlePointerMove(event: PointerEvent<HTMLCanvasElement>) {
-    onHoverTile(targetUnderPointer(event).tile);
+    onHoverTarget(targetUnderPointer(event));
     const pan = panDragRef.current;
     if (pan) {
       onCameraChange({
@@ -214,9 +212,9 @@ export default function SimulatorCanvas({
       });
       return;
     }
-    const wallDrag = wallDragRef.current;
-    if (wallDrag) {
-      onWallPreview(wallEdgesToPointer(wallDrag, event));
+    const brushDrag = brushDragRef.current;
+    if (brushDrag) {
+      onBrushPreview(brushLineToPointer(brushDrag, event));
       return;
     }
     if (!isPaintingRef.current) return;
@@ -224,18 +222,19 @@ export default function SimulatorCanvas({
   }
 
   function handlePointerUp(event: PointerEvent<HTMLCanvasElement>) {
-    const wallDrag = wallDragRef.current;
-    if (wallDrag) {
-      const edges = wallEdgesToPointer(wallDrag, event);
-      onWallCommit(edges.length > 0 ? edges : [wallDrag.fallbackEdge]);
-      onWallPreview([]);
+    const brushDrag = brushDragRef.current;
+    if (brushDrag) {
+      const line = brushLineToPointer(brushDrag, event);
+      if (isEmptyBrushLine(line)) onPointerTarget(brushDrag.downTarget, false, false);
+      else onBrushCommit(line);
+      onBrushPreview(EMPTY_BRUSH_LINE);
     }
     stopDragging();
   }
 
   function stopDragging() {
     isPaintingRef.current = false;
-    wallDragRef.current = null;
+    brushDragRef.current = null;
     panDragRef.current = null;
     setIsPanning(false);
   }
@@ -252,10 +251,10 @@ export default function SimulatorCanvas({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={() => {
-          onWallPreview([]);
+          onBrushPreview(EMPTY_BRUSH_LINE);
           stopDragging();
         }}
-        onPointerLeave={() => onHoverTile(null)}
+        onPointerLeave={() => onHoverTarget(null)}
         onContextMenu={(event) => event.preventDefault()}
         style={{ display: 'block', width: '100%', height: '100%', cursor, touchAction: 'none' }}
       />

@@ -1,4 +1,4 @@
-import { isEdgeBlocked, isWalkableTerrain } from './grid';
+import { isEdgeBlockingSight, isTileBlockingSight } from './grid';
 import type { TileGrid } from './grid';
 import { footprint } from './tile';
 import type { Tile } from './tile';
@@ -7,7 +7,7 @@ const FIXED_POINT_ONE = 1 << 16;
 const FIXED_POINT_HALF = 1 << 15;
 
 function blocksEntry(grid: TileGrid, from: Tile, to: Tile): boolean {
-  return !isWalkableTerrain(grid, to) || isEdgeBlocked(grid, from, to);
+  return isTileBlockingSight(grid, to) || isEdgeBlockingSight(grid, from, to);
 }
 
 function tileOfFixedPoint(value: number): number {

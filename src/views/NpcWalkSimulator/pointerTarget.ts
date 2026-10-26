@@ -1,4 +1,4 @@
-import type { WallEdge } from '../../simulator/grid';
+import type { DiagonalOrientation, WallEdge } from '../../simulator/grid';
 import type { Tile } from '../../simulator/tile';
 import { CELL_SIZE } from './drawSimulation';
 
@@ -8,6 +8,7 @@ export interface PointerTarget {
   tile: Tile;
   nearestEdge: WallEdge;
   isNearEdge: boolean;
+  nearestDiagonal: DiagonalOrientation;
 }
 
 type TileSide = 'west' | 'east' | 'south' | 'north';
@@ -40,5 +41,13 @@ export function pointerTargetFromWorldPoint(x: number, y: number): PointerTarget
   ];
   const [nearestSide, nearestDistance] = sideDistances.reduce((best, candidate) => (candidate[1] < best[1] ? candidate : best));
 
-  return { tile, nearestEdge: edgeOnSide(tile, nearestSide), isNearEdge: nearestDistance < NEAR_EDGE_FRACTION };
+  const nearestDiagonal: DiagonalOrientation =
+    Math.abs(fromSouth - fromWest) <= Math.abs(fromSouth + fromWest - 1) ? 'slash' : 'backslash';
+
+  return {
+    tile,
+    nearestEdge: edgeOnSide(tile, nearestSide),
+    isNearEdge: nearestDistance < NEAR_EDGE_FRACTION,
+    nearestDiagonal,
+  };
 }

@@ -1,4 +1,4 @@
-import type { WallEdge } from '../../simulator/grid';
+import type { DiagonalWall, WallEdge } from '../../simulator/grid';
 import { CELL_SIZE } from './drawSimulation';
 
 export interface Vertex {
@@ -6,27 +6,63 @@ export interface Vertex {
   y: number;
 }
 
+export interface BrushLine {
+  edges: WallEdge[];
+  diagonals: DiagonalWall[];
+}
+
+export const EMPTY_BRUSH_LINE: BrushLine = { edges: [], diagonals: [] };
+
 export function vertexFromWorldPoint(x: number, y: number): Vertex {
   return { x: Math.round(x / CELL_SIZE) + 0, y: Math.round(-y / CELL_SIZE) + 0 };
 }
 
-export function snapToAxis(start: Vertex, end: Vertex): Vertex {
-  const isHorizontal = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
-  return isHorizontal ? { x: end.x, y: start.y } : { x: start.x, y: end.y };
+export function snapBrushEnd(start: Vertex, end: Vertex): Vertex {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const absX = Math.abs(dx);
+  const absY = Math.abs(dy);
+  if (absX >= 2 * absY) return { x: end.x, y: start.y };
+  if (absY >= 2 * absX) return { x: start.x, y: end.y };
+  const length = Math.max(1, Math.round((absX + absY) / 2));
+  return { x: start.x + Math.sign(dx) * length, y: start.y + Math.sign(dy) * length };
 }
 
-export function wallLineEdges(start: Vertex, end: Vertex): WallEdge[] {
-  const edges: WallEdge[] = [];
-  const snappedEnd = snapToAxis(start, end);
+export function brushLine(start: Vertex, end: Vertex): BrushLine {
+  const snapped = snapBrushEnd(start, end);
+  if (snapped.x === start.x && snapped.y === start.y) return EMPTY_BRUSH_LINE;
 
-  if (snappedEnd.y === start.y) {
-    const first = Math.min(start.x, snappedEnd.x);
-    const last = Math.max(start.x, snappedEnd.x);
-    for (let x = first; x < last; x++) edges.push({ x, y: start.y - 1, side: 'north' });
-  } else {
-    const first = Math.min(start.y, snappedEnd.y);
-    const last = Math.max(start.y, snappedEnd.y);
-    for (let y = first; y < last; y++) edges.push({ x: start.x - 1, y, side: 'east' });
+  if (snapped.y === start.y) {
+    const edges: WallEdge[] = [];
+    for (let x = Math.min(start.x, snapped.x); x < Math.max(start.x, snapped.x); x++) {
+      edges.push({ x, y: start.y - 1, side: 'north' });
+    }
+    return { edges, diagonals: [] };
   }
-  return edges;
+
+  if (snapped.x === start.x) {
+    const edges: WallEdge[] = [];
+    for (let y = Math.min(start.y, snapped.y); y < Math.max(start.y, snapped.y); y++) {
+      edges.push({ x: start.x - 1, y, side: 'east' });
+    }
+    return { edges, diagonals: [] };
+  }
+
+  const stepX = Math.sign(snapped.x - start.x);
+  const stepY = Math.sign(snapped.y - start.y);
+  const diagonals: DiagonalWall[] = [];
+  for (let i = 0; i < Math.abs(snapped.x - start.x); i++) {
+    const cornerX = start.x + i * stepX;
+    const cornerY = start.y + i * stepY;
+    diagonals.push({
+      x: Math.min(cornerX, cornerX + stepX),
+      y: Math.min(cornerY, cornerY + stepY),
+      orientation: stepX * stepY > 0 ? 'slash' : 'backslash',
+    });
+  }
+  return { edges: [], diagonals };
+}
+
+export function isEmptyBrushLine(line: BrushLine): boolean {
+  return line.edges.length === 0 && line.diagonals.length === 0;
 }

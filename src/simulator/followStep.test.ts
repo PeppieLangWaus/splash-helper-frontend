@@ -133,3 +133,50 @@ describe('predictPath', () => {
     ]);
   });
 });
+
+describe('doors', () => {
+  const closedDoor = [{ x: 3, y: 4, side: 'east' as const, open: false }];
+  const openDoor = [{ x: 3, y: 4, side: 'east' as const, open: true }];
+
+  it('blocks an NPC at a closed door', () => {
+    const grid = createGrid([], [], closedDoor);
+    expect(nextFollowStep(grid, { x: 3, y: 4 }, 1, { x: 6, y: 4 })).toEqual({ kind: 'stuck' });
+    expect(nextFollowStep(grid, { x: 4, y: 4 }, 1, { x: 1, y: 4 })).toEqual({ kind: 'stuck' });
+  });
+
+  it('lets a mover that opens doors through a closed door', () => {
+    const grid = createGrid([], [], closedDoor);
+    expect(nextFollowStep(grid, { x: 3, y: 4 }, 1, { x: 6, y: 4 }, { opensDoors: true })).toEqual({
+      kind: 'step',
+      to: { x: 4, y: 4 },
+    });
+  });
+
+  it('lets anyone through an open door', () => {
+    const grid = createGrid([], [], openDoor);
+    expect(nextFollowStep(grid, { x: 3, y: 4 }, 1, { x: 6, y: 4 })).toEqual({ kind: 'step', to: { x: 4, y: 4 } });
+  });
+
+  it('only lets a mover cross a closed door with a straight step, never a diagonal one', () => {
+    const grid = createGrid([], [], [{ x: 2, y: 2, side: 'east', open: false }]);
+    expect(nextFollowStep(grid, { x: 2, y: 2 }, 1, { x: 6, y: 6 }, { opensDoors: true })).toEqual({
+      kind: 'step',
+      to: { x: 3, y: 2 },
+    });
+    expect(nextFollowStep(grid, { x: 2, y: 2 }, 1, { x: 6, y: 6 })).toEqual({ kind: 'step', to: { x: 2, y: 3 } });
+  });
+});
+
+describe('low barriers', () => {
+  it('block movement like a wall, from either side', () => {
+    const grid = createGrid([], [{ x: 3, y: 4, side: 'east', low: true }]);
+    expect(nextFollowStep(grid, { x: 3, y: 4 }, 1, { x: 6, y: 4 })).toEqual({ kind: 'stuck' });
+    expect(nextFollowStep(grid, { x: 4, y: 4 }, 1, { x: 1, y: 4 })).toEqual({ kind: 'stuck' });
+    expect(nextFollowStep(grid, { x: 3, y: 4 }, 1, { x: 6, y: 4 }, { opensDoors: true })).toEqual({ kind: 'stuck' });
+  });
+
+  it('block movement through a low diagonal wall tile', () => {
+    const grid = createGrid([], [], [], [], [{ x: 4, y: 4 }]);
+    expect(nextFollowStep(grid, { x: 3, y: 4 }, 1, { x: 6, y: 4 })).toEqual({ kind: 'stuck' });
+  });
+});

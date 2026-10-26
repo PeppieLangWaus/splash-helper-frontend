@@ -42,6 +42,26 @@ describe('nextRetreatStep', () => {
     expect(nextRetreatStep(grid, { x: 5, y: 5 }, 1, { x: 9, y: 9 }, corner)).toBeNull();
   });
 
+  it('runs diagonally back toward the range while moving away when it starts outside', () => {
+    expect(nextRetreatStep(grid, { x: 5, y: 25 }, 1, { x: 9, y: 25 }, bounds)).toEqual({ x: 4, y: 24 });
+    expect(nextRetreatStep(grid, { x: 25, y: 5 }, 1, { x: 25, y: 9 }, bounds)).toEqual({ x: 24, y: 4 });
+  });
+
+  it('falls back to a straight step when the diagonal back into the range is blocked', () => {
+    const walled = createGrid([], [{ x: 4, y: 24, side: 'north' }]);
+    expect(nextRetreatStep(walled, { x: 5, y: 25 }, 1, { x: 9, y: 25 }, bounds)).toEqual({ x: 4, y: 25 });
+  });
+
+  it('slides back toward the range once it reaches the edge on the other axis', () => {
+    const corner = { ...bounds, minX: 5 };
+    expect(nextRetreatStep(grid, { x: 5, y: 25 }, 1, { x: 9, y: 25 }, corner)).toEqual({ x: 5, y: 24 });
+  });
+
+  it('never runs further out of the range, but may run back toward it', () => {
+    expect(nextRetreatStep(grid, { x: 5, y: 25 }, 1, { x: 5, y: 15 }, bounds)).toBeNull();
+    expect(nextRetreatStep(grid, { x: 5, y: 25 }, 1, { x: 5, y: 30 }, bounds)).toEqual({ x: 5, y: 24 });
+  });
+
   it('is stopped by a wall between tiles', () => {
     const walled = createGrid([], [{ x: 5, y: 4, side: 'north' }]);
     expect(nextRetreatStep(walled, { x: 5, y: 5 }, 1, { x: 5, y: 9 }, bounds)).toBeNull();
