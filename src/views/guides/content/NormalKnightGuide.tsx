@@ -149,9 +149,10 @@ export default function NormalKnightGuide() {
         </p>
 
         <p style={gs.note}>
-          If you don't have an alt, you could also just relog when you're about to hit the timer. Then when you get back, wait for
-          the knight to despawn and lure the one that spawns back to the bank. It despawns 5 minutes after your last splash, <br />
-          or the knight's last movement.
+          If you don't have an alt and there's some people thieving, it's best to hop to another world. You could also relog when 
+          you're about to hit the timer, then when you get back, wait for the knight to despawn and lure the one that spawns back to the bank. 
+          It despawns 5 minutes after your last splash, or the knight's last movement. And since it'll move quite a bit
+          it can take very long for the knight to despawn.
         </p>
 
         <h2 style={gs.h2}>Letting others pickpocket while you splash</h2>

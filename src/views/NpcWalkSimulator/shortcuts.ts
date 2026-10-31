@@ -1,0 +1,48 @@
+import { SCENE_TOOL_GROUPS } from './sceneTools';
+
+export interface ShortcutEntry {
+  keys: string;
+  action: string;
+}
+
+export interface ShortcutSection {
+  title: string;
+  entries: ReadonlyArray<ShortcutEntry>;
+}
+
+export const SHORTCUT_SECTIONS: ReadonlyArray<ShortcutSection> = [
+  {
+    title: 'Scene tools',
+    entries: [
+      ...SCENE_TOOL_GROUPS.map((group) => ({
+        keys: `Ctrl + ${group.digit}`,
+        action: `${group.label}${group.variants.length > 1 ? `: ${group.variants.map((variant) => variant.label).join(', ')}` : ''}`,
+      })),
+      { keys: 'Tab', action: 'Next option of the current tool' },
+      { keys: 'Shift + Tab', action: 'Previous option of the current tool' },
+      { keys: 'R', action: 'Rotate: the door being placed, or the selected doors' },
+      { keys: 'Ctrl + click', action: 'Select or deselect what is under the pointer' },
+      { keys: 'Shift + click', action: 'Player tools: add a player on top of an existing one' },
+      { keys: 'Click NPC, then player', action: 'NPC Target: make that NPC continually chase the player' },
+      { keys: 'Delete', action: 'Delete the selection' },
+      { keys: 'Esc', action: 'Clear the selection' },
+    ],
+  },
+  {
+    title: 'Time controls',
+    entries: [
+      { keys: 'Right arrow', action: 'Next tick' },
+      { keys: 'Left arrow', action: 'Previous tick' },
+      { keys: 'Space', action: 'Play, pause or resume' },
+      { keys: 'Ctrl + Space', action: 'Reset to tick 0' },
+    ],
+  },
+  {
+    title: 'View',
+    entries: [
+      { keys: 'Scroll', action: 'Zoom' },
+      { keys: 'Right or middle drag', action: 'Pan' },
+      { keys: '?', action: 'Show or hide this list' },
+    ],
+  },
+];

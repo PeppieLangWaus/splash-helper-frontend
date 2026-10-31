@@ -781,3 +781,21 @@ export async function devReset(): Promise<{ message: string; collectionsCleared:
   if (!res.ok) throw new Error(data.error ?? 'Failed to reset dev data');
   return { message: data.message ?? 'Dev data reset', collectionsCleared: data.collectionsCleared ?? [] };
 }
+
+export async function createSimulatorSceneLink(scene: string): Promise<{ id: string; url: string }> {
+  const res = await fetch(`${BASE}/simulator-scenes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scene }),
+  });
+  const data = (await res.json()) as { id?: string; url?: string; error?: string };
+  if (!res.ok || !data.id || !data.url) throw new Error(data.error ?? 'Failed to create a link for this scene');
+  return { id: data.id, url: data.url };
+}
+
+export async function getSimulatorScene(id: string): Promise<string> {
+  const res = await fetch(`${BASE}/simulator-scenes/${encodeURIComponent(id)}`);
+  const data = (await res.json()) as { scene?: string; error?: string };
+  if (!res.ok || !data.scene) throw new Error(data.error ?? 'Scene not found');
+  return data.scene;
+}

@@ -21,7 +21,7 @@ const circleStyle: CSSProperties = {
 };
 
 interface PanelToggleProps {
-  glyph: string;
+  glyph: ReactNode;
   title: string;
   isOpen: boolean;
   onToggle: () => void;

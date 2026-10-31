@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { runBatch } from '../../simulator/batch';
 import type { BatchResult, TickSummary } from '../../simulator/batch';
+import { RUN_UNTIL_DESPAWN_CEILING_TICKS, runDespawnTest } from '../../simulator/despawnTest';
+import type { DespawnTestProgress, DespawnTestResult } from '../../simulator/despawnTest';
 import { DEFAULT_WALK_RULES, SERVER_TICK_MS } from '../../simulator/rules';
 import {
   advanceTick,
@@ -9,20 +11,28 @@ import {
   isNpcDespawned,
   isNpcFrozen,
   isNpcInCombat,
+  isExemptFromStuckDespawn,
   isNpcStunned,
   restoreSimulation,
   sendPlayerTo,
   setAttacksPaused,
   setPlayerSpeed,
   snapshotSimulation,
+  ticksUntilStuckDespawn,
 } from '../../simulator/simulation';
 import type { NpcState, SimulationSetup, SimulationSnapshot, SimulationState } from '../../simulator/simulation';
 import { sameTile } from '../../simulator/tile';
 import type { Tile } from '../../simulator/tile';
 import CopyableField from '../../components/CopyableField';
 import { colors } from '../../theme';
-import BottomBar from './BottomBar';
-import type { DoorSwingChoice, WallHeight } from './BottomBar';
+import MaterialIcon from './MaterialIcon';
+import SceneToolBar from './SceneToolBar';
+import ShortcutsList from './ShortcutsList';
+import { hasToolSettings } from './toolSettingsVisibility';
+import TimeControls from './TimeControls';
+import ToolSettings from './ToolSettings';
+import type { DoorSwingChoice } from './ToolSettings';
+import { ToggleSwitch } from './settingsFields';
 import type { Camera, CompassDirection } from './camera';
 import Compass from './Compass';
 import { loadViewTop, saveViewTop } from './viewOrientation';
@@ -31,23 +41,48 @@ import type { DiagonalSwing, DoorTarget } from '../../simulator/grid';
 import {
   applyEditorTool,
   findDoorTargetAt,
-  findNpcIndexAt,
+  nextDiagonalSwing,
+  nextDoorSwing,
   withDiagonalDoors,
   withDiagonalWalls,
   withDoors,
+  withNpcAction,
+  withPlayerAction,
+  withNpcTarget,
+  withPlayerAttack,
   withoutNpc,
   withWalls,
 } from './editorTools';
-import type { EditorTool } from './editorTools';
+import { ALL_OVERLAYS_VISIBLE } from './drawSimulation';
+import type { NpcOverlayVisibility } from './drawSimulation';
+import { DEFAULT_VARIANT_BY_GROUP, cycleVariant, groupForDigit, groupOfTool, isBrushSceneTool, paintToolFor, playerToolForKind } from './sceneTools';
+import type { SceneToolGroup, SceneToolId } from './sceneTools';
+import {
+  deleteSelectables,
+  includesSelectable,
+  mergeSelectables,
+  moveSelectable,
+  positionsOfSimulation,
+  rotateSelectables,
+  selectableAt,
+  selectableExists,
+  selectableKey,
+  selectablesInRect,
+  toggleSelectable,
+} from './selection';
+import type { Selectable, TileRect } from './selection';
 import { describeEvent } from './eventLog';
 import { PanelCard, PanelToggle } from './FloatingPanel';
 import type { PointerTarget } from './pointerTarget';
 import SimulatorCanvas from './SimulatorCanvas';
+import type { PointerModifiers } from './SimulatorCanvas';
 import SequencePanel from './SequencePanel';
 import type { PickMode } from './SequencePanel';
 import SimulatorControls from './SimulatorControls';
 import { clearSavedScene, loadSavedScene, saveScene } from './sceneStorage';
-import { MAX_RECOMMENDED_SHARE_LENGTH, encodeSharedState, readSharedStateFromLocation, shareUrlFor } from './shareLink';
+import { createSimulatorSceneLink, getSimulatorScene } from '../../api';
+import { decodeSharedState, encodeSharedState, readSceneIdFromLocation, readSharedStateFromLocation, removeShareFromLocation } from './shareLink';
+import type { SharedState } from './shareLink';
 import { buttonStyle, smallInputStyle } from './uiStyles';
 import { useLockedPageScroll, useNavBottom } from './useFullscreenLayout';
 import { EMPTY_BRUSH_LINE } from './wallLine';
@@ -65,16 +100,30 @@ const INITIAL_SETUP: SimulationSetup = {
   rules: DEFAULT_WALK_RULES,
 };
 
-type PanelId = 'rules' | 'sequence' | 'view' | 'live' | 'heatmap' | 'log' | 'share';
+type PanelId = 'rules' | 'sequence' | 'view' | 'live' | 'heatmap' | 'despawn' | 'log' | 'share' | 'shortcuts';
 
-const PANELS: ReadonlyArray<{ id: PanelId; glyph: string; title: string }> = [
+type DragState = { kind: 'marquee'; from: Tile; additive: boolean } | { kind: 'move'; item: Selectable };
+
+function paintsOnDrag(tool: SceneToolId): boolean {
+  return ['obstacle', 'pillar', 'player', 'splasher', 'blocker'].includes(tool);
+}
+
+function isTextEntry(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return true;
+  return target instanceof HTMLInputElement && !['range', 'checkbox', 'radio', 'button'].includes(target.type);
+}
+
+const PANELS: ReadonlyArray<{ id: PanelId; glyph: ReactNode; title: string }> = [
   { id: 'rules', glyph: '⚙', title: 'Rules' },
   { id: 'sequence', glyph: '⏱', title: 'Action sequence' },
   { id: 'view', glyph: '◐', title: 'Display' },
   { id: 'live', glyph: '◎', title: 'Live state' },
   { id: 'heatmap', glyph: '▦', title: 'Heatmap run' },
+  { id: 'despawn', glyph: '⧖', title: 'Despawn test' },
   { id: 'log', glyph: '☰', title: 'Event log' },
   { id: 'share', glyph: '↗', title: 'Share' },
+  { id: 'shortcuts', glyph: <MaterialIcon name="keyboard" size={24} />, title: 'Keyboard shortcuts' },
 ];
 
 interface LoggedEvent {
@@ -86,14 +135,6 @@ function randomSeed(): number {
   return Math.floor(Math.random() * 2 ** 32);
 }
 
-const checkboxLabelStyle: CSSProperties = {
-  color: colors.textMuted,
-  fontSize: '0.85rem',
-  display: 'flex',
-  gap: '0.4rem',
-  alignItems: 'center',
-};
-
 function StatRow({ label, value }: { label: string; value: string }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', fontSize: '0.85rem' }}>
@@ -104,12 +145,7 @@ function StatRow({ label, value }: { label: string; value: string }) {
 }
 
 function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
-  return (
-    <label style={checkboxLabelStyle}>
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
-      {label}
-    </label>
-  );
+  return <ToggleSwitch label={label} checked={checked} onChange={onChange} />;
 }
 
 function Hint({ children }: { children: ReactNode }) {
@@ -156,6 +192,50 @@ function HeatmapStats({ heatmap, targetTile, showHeatmap, onShowHeatmapChange }:
           {target.firstArrival && <StatRow label="90% of runs reached it within" value={formatDuration(target.firstArrival.p90)} />}
           {targetIsStale && <Hint>The target tile has changed since this run; run again to update these numbers.</Hint>}
         </>
+      )}
+    </>
+  );
+}
+
+function DespawnStats({ result }: { result: DespawnTestResult }) {
+  const { summary, histogram } = result;
+  const tallestBin = Math.max(1, ...histogram.map((bin) => bin.count));
+  return (
+    <>
+      <StatRow label="Base seed" value={result.seed.toString()} />
+      {result.cancelled && <Hint>Cancelled after {result.runs.toLocaleString()} of {result.requestedRuns.toLocaleString()} runs; these numbers only cover the finished runs.</Hint>}
+      <StatRow label="Despawned" value={`${result.despawnedRuns.toLocaleString()} of ${result.runs.toLocaleString()} runs (${formatPercent(result.despawnedRuns, result.runs)})`} />
+      {result.survivedRuns > 0 && (
+        <StatRow label={`Still alive after ${formatDuration(result.maxTicks)}`} value={`${result.survivedRuns.toLocaleString()} (${formatPercent(result.survivedRuns, result.runs)})`} />
+      )}
+      {summary && result.fastest !== null && result.slowest !== null && (
+        <>
+          <StatRow label="Median" value={`${formatDuration(summary.median)} · ${summary.median} ticks`} />
+          <StatRow label="Mean" value={`${formatDuration(summary.mean)} · ${Math.round(summary.mean)} ticks`} />
+          <StatRow label="90% despawned within" value={`${formatDuration(summary.p90)} · ${summary.p90} ticks`} />
+          <StatRow label="Fastest" value={`${formatDuration(result.fastest)} · ${result.fastest} ticks`} />
+          <StatRow label="Slowest" value={`${formatDuration(result.slowest)} · ${result.slowest} ticks`} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {histogram.map((bin) => (
+              <div key={bin.fromTick} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.72rem', color: colors.textFaint }}>
+                <span style={{ width: 84, textAlign: 'right' }}>
+                  {bin.fromTick === bin.toTick ? bin.fromTick : `${bin.fromTick}–${bin.toTick}`}
+                </span>
+                <div style={{ flex: 1, height: 10, background: 'rgba(251,146,60,0.08)', borderRadius: 2 }}>
+                  <div style={{ width: `${(bin.count / tallestBin) * 100}%`, height: '100%', background: 'rgba(251,146,60,0.9)', borderRadius: 2 }} />
+                </div>
+                <span style={{ width: 36 }}>{bin.count}</span>
+              </div>
+            ))}
+            <span style={{ fontSize: '0.72rem', color: colors.textFaint }}>Despawn tick, number of runs</span>
+          </div>
+        </>
+      )}
+      {result.despawnedRuns === 0 && result.runs > 0 && (
+        <Hint>
+          Nothing despawned. A despawn needs the NPC to go the stuck limit (see Rules) without moving, so it must be boxed in or
+          waiting on a blocked path; a stationary NPC with no walk in progress is exempt.
+        </Hint>
       )}
     </>
   );
@@ -222,21 +302,35 @@ export default function NpcWalkSimulatorView() {
     setCamera(null);
   }, []);
   const [events, setEvents] = useState<LoggedEvent[]>([]);
-  const [tool, setTool] = useState<EditorTool>('wall');
+  const [tool, setTool] = useState<SceneToolId>('full-wall');
+  const [variantByGroup, setVariantByGroup] = useState(DEFAULT_VARIANT_BY_GROUP);
+  const chooseTool = useCallback((next: SceneToolId) => {
+    setTool(next);
+    setVariantByGroup((previous) => ({ ...previous, [groupOfTool(next).id]: next }));
+  }, []);
+  const [selection, setSelection] = useState<Selectable[]>([]);
+  const [marquee, setMarquee] = useState<TileRect | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const [pathTick, setPathTick] = useState(1);
+  const [walkNow, setWalkNow] = useState(false);
+  const [npcOverlays, setNpcOverlays] = useState<NpcOverlayVisibility[]>([]);
   const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [heatmap, setHeatmap] = useState<BatchResult | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(true);
   const [showBlockFlags, setShowBlockFlags] = useState(false);
-  const [showWanderRange, setShowWanderRange] = useState(true);
-  const [showMaxRange, setShowMaxRange] = useState(true);
-  const [showAggressionRange, setShowAggressionRange] = useState(true);
   const [batchRuns, setBatchRuns] = useState(200);
   const [batchTicks, setBatchTicks] = useState(1000);
+  const [despawnResult, setDespawnResult] = useState<DespawnTestResult | null>(null);
+  const [despawnRuns, setDespawnRuns] = useState(200);
+  const [despawnMaxTicks, setDespawnMaxTicks] = useState(3000);
+  const [despawnFreshSeeds, setDespawnFreshSeeds] = useState(true);
+  const [despawnUntilDespawn, setDespawnUntilDespawn] = useState(false);
+  const [despawnProgress, setDespawnProgress] = useState<DespawnTestProgress | null>(null);
+  const despawnAbort = useRef<AbortController | null>(null);
   const [brushPreview, setBrushPreview] = useState<BrushLine>(EMPTY_BRUSH_LINE);
   const [selectedNpcIndex, setSelectedNpcIndex] = useState(0);
-  const [wallHeight, setWallHeight] = useState<WallHeight>('full');
   const [targetTile, setTargetTile] = useState<Tile | null>(sharedState?.targetTile ?? null);
   const [doorSwing, setDoorSwing] = useState<DoorSwingChoice>({ hingeAtEnd: false, swingsHigh: false });
   const [diagonalSwing, setDiagonalSwing] = useState<DiagonalSwing>('down');
@@ -244,6 +338,7 @@ export default function NpcWalkSimulatorView() {
   const [walkTarget, setWalkTarget] = useState<Tile | null>(null);
   const [doorTarget, setDoorTarget] = useState<DoorTarget | null>(null);
   const [picking, setPicking] = useState<PickMode | null>(null);
+  const [isPickingTarget, setIsPickingTarget] = useState(false);
   const [openPanels, setOpenPanels] = useState<ReadonlySet<PanelId>>(new Set());
 
   const rules = { ...DEFAULT_WALK_RULES, ...setup.rules };
@@ -251,7 +346,14 @@ export default function NpcWalkSimulatorView() {
   const npc = simulation.npcs[activeNpcIndex];
   const selectedPlayer = selectedPlayerId === null ? undefined : simulation.players.find((player) => player.id === selectedPlayerId);
 
-  function rebuild(nextSetup: SimulationSetup, nextSeed: number) {
+  function discardRunningDespawnTest() {
+    despawnAbort.current?.abort();
+    despawnAbort.current = null;
+    setDespawnProgress(null);
+  }
+
+  function rebuild(nextSetup: SimulationSetup, nextSeed: number, nextSelection?: Selectable[]) {
+    discardRunningDespawnTest();
     setSetup(nextSetup);
     setSeed(nextSeed);
     setSimulation(createSimulation(nextSetup, nextSeed));
@@ -259,21 +361,55 @@ export default function NpcWalkSimulatorView() {
     setRewindDepth(0);
     setEvents([]);
     setHeatmap(null);
-    setSelectedPlayerId(null);
+    setDespawnResult(null);
+    setSelectedPlayerId((previous) => (previous !== null && previous < nextSetup.players.length ? previous : null));
+    setSelection((previous) => nextSelection ?? previous.filter((item) => selectableExists(nextSetup, item)));
     setFrame((previous) => previous + 1);
   }
 
+  useEffect(() => () => despawnAbort.current?.abort(), []);
+
   const encodedShare = useMemo(() => encodeSharedState({ setup, seed, targetTile }), [setup, seed, targetTile]);
-  const isShareTooLong = encodedShare.length > MAX_RECOMMENDED_SHARE_LENGTH;
+  const [shareLink, setShareLink] = useState<{ encoded: string; url: string } | null>(null);
+  const [shareStatus, setShareStatus] = useState<'idle' | 'creating' | 'failed'>('idle');
+  const [sceneLoadFailed, setSceneLoadFailed] = useState(false);
 
   useEffect(() => {
     saveScene(encodedShare);
   }, [encodedShare]);
 
   useEffect(() => {
-    if (isShareTooLong) return;
-    window.history.replaceState(window.history.state, '', shareUrlFor(encodedShare));
-  }, [encodedShare, isShareTooLong]);
+    const sceneId = readSceneIdFromLocation();
+    removeShareFromLocation();
+    if (!sceneId) return;
+    let cancelled = false;
+    getSimulatorScene(sceneId)
+      .then((encoded) => {
+        const loaded = decodeSharedState(encoded);
+        if (cancelled) return;
+        if (loaded) openSharedState(loaded);
+        else setSceneLoadFailed(true);
+      })
+      .catch(() => {
+        if (!cancelled) setSceneLoadFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once on mount, reading the link that opened the page
+  }, []);
+
+  async function createShareLink() {
+    const encoded = encodedShare;
+    setShareStatus('creating');
+    try {
+      const { url } = await createSimulatorSceneLink(encoded);
+      setShareLink({ encoded, url });
+      setShareStatus('idle');
+    } catch {
+      setShareStatus('failed');
+    }
+  }
 
   const stepSimulation = useCallback(() => {
     rewindHistory.current.push(snapshotSimulation(simulation));
@@ -315,8 +451,96 @@ export default function NpcWalkSimulatorView() {
     });
   }
 
-  function handlePointerTarget(target: PointerTarget, isDragContinuation: boolean, isEraseModifier: boolean) {
+  const positions = positionsOfSimulation(simulation);
+  const wallIsLow = tool === 'low-wall';
+
+  function selectItems(items: Selectable[]) {
+    setSelection(items);
+    const lastNpc = [...items].reverse().find((item) => item.kind === 'npc' || item.kind === 'spawn');
+    if (lastNpc && 'index' in lastNpc) setSelectedNpcIndex(lastNpc.index);
+    const lastPlayer = [...items].reverse().find((item) => item.kind === 'player');
+    if (lastPlayer && 'index' in lastPlayer) setSelectedPlayerId(lastPlayer.index);
+  }
+
+  function startSelectClick(target: PointerTarget, additive: boolean) {
+    const hit = selectableAt(setup, positions, target);
+    if (hit && additive) {
+      selectItems(toggleSelectable(selection, hit));
+    } else if (hit) {
+      selectItems(includesSelectable(selection, hit) && selection.length > 1 ? selection : [hit]);
+    } else {
+      if (!additive) setSelection([]);
+      dragRef.current = { kind: 'marquee', from: target.tile, additive };
+      setMarquee({ from: target.tile, to: target.tile });
+    }
+  }
+
+  function startMove(item: Selectable) {
+    dragRef.current = { kind: 'move', item };
+    selectItems([item]);
+  }
+
+  function continueDrag(target: PointerTarget): boolean {
+    const drag = dragRef.current;
+    if (!drag) return false;
+    if (drag.kind === 'marquee') {
+      setMarquee({ from: drag.from, to: target.tile });
+      return true;
+    }
+    const moved = moveSelectable(setup, drag.item, target);
+    if (moved.setup === setup) return true;
+    dragRef.current = { kind: 'move', item: moved.item };
+    const key = selectableKey(drag.item);
+    rebuild(moved.setup, seed, selection.map((item) => (selectableKey(item) === key ? moved.item : item)));
+    return true;
+  }
+
+  function finishDrag() {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (drag?.kind !== 'marquee' || !marquee) {
+      setMarquee(null);
+      return;
+    }
+    const found = selectablesInRect(setup, positions, marquee);
+    selectItems(drag.additive ? mergeSelectables(selection, found) : found);
+    setMarquee(null);
+  }
+
+  function addWalk(actor: { kind: 'npc'; index: number } | { kind: 'player'; index: number }, tile: Tile) {
+    const walk = { tick: pathTick, type: 'walk' as const, to: tile };
+    const nextSetup = actor.kind === 'npc' ? withNpcAction(setup, actor.index, walk) : withPlayerAction(setup, actor.index, walk);
+    if (nextSetup === setup) return;
+    setPathTick(pathTick + 1);
+    rebuild(nextSetup, seed);
+  }
+
+  function playerIndexAt(tile: Tile): number | null {
+    const index = positions.playerTiles.findIndex((candidate) => sameTile(candidate, tile));
+    return index === -1 ? null : index;
+  }
+
+  function npcIndexAt(tile: Tile): number | null {
+    const index = positions.npcTiles.findIndex((candidate) => sameTile(candidate, tile));
+    return index === -1 ? null : index;
+  }
+
+  function pickPlayer(index: number, switchTool: boolean) {
+    setSelectedPlayerId(index);
+    setSelection([{ kind: 'player', index }]);
+    const player = setup.players[index];
+    if (switchTool && player) chooseTool(playerToolForKind(player.kind ?? 'regular', Boolean(player.attack)));
+  }
+
+  function handlePointerTarget(target: PointerTarget, isDragContinuation: boolean, modifiers: PointerModifiers) {
     const { tile } = target;
+    if (isPickingTarget) {
+      if (!isDragContinuation) {
+        setTargetTile(tile);
+        setIsPickingTarget(false);
+      }
+      return;
+    }
     if (picking === 'walk') {
       if (!isDragContinuation) {
         setWalkTarget(tile);
@@ -332,39 +556,95 @@ export default function NpcWalkSimulatorView() {
       }
       return;
     }
-    const activeTool: EditorTool = isEraseModifier ? 'erase' : tool;
-    if (activeTool === 'target') {
-      if (!isDragContinuation) setTargetTile(tile);
+    if (isDragContinuation && continueDrag(target)) return;
+    if (isDragContinuation && (modifiers.ctrl || !paintsOnDrag(tool))) return;
+
+    if (tool === 'select' || modifiers.ctrl) {
+      startSelectClick(target, modifiers.ctrl);
       return;
     }
-    if ((activeTool === 'door' || activeTool === 'diagonal-door') && isDragContinuation) return;
-    if (activeTool === 'erase' && targetTile && sameTile(targetTile, tile)) setTargetTile(null);
+    if (tool === 'move') {
+      const hit = selectableAt(setup, positions, target);
+      if (hit) startMove(hit);
+      return;
+    }
 
-    if (activeTool === 'npc-move' || activeTool === 'npc-spawn') {
-      const liveNpc = simulation.npcs.find((candidate) => sameTile(candidate.tile, tile));
-      const indexHere = liveNpc ? liveNpc.index : findNpcIndexAt(setup, tile);
-      if (indexHere !== null) {
-        setSelectedNpcIndex(indexHere);
+    switch (tool) {
+      case 'npc': {
+        const existing = npcIndexAt(tile);
+        if (existing !== null) {
+          setSelectedNpcIndex(existing);
+          startMove({ kind: 'npc', index: existing });
+          return;
+        }
+        break;
+      }
+      case 'npc-spawn': {
+        const spawnIndex = setup.npcs.findIndex((candidate) => sameTile(candidate.spawn, tile));
+        const existing = spawnIndex !== -1 ? spawnIndex : npcIndexAt(tile);
+        if (existing !== null) {
+          setSelectedNpcIndex(existing);
+          if (spawnIndex !== -1) startMove({ kind: 'spawn', index: spawnIndex });
+          return;
+        }
+        break;
+      }
+      case 'npc-target': {
+        const npcHere = npcIndexAt(tile);
+        const playerHere = playerIndexAt(tile);
+        if (npcHere !== null) {
+          setSelectedNpcIndex(npcHere);
+        } else if (playerHere !== null) {
+          const alreadyChasing = setup.npcs[activeNpcIndex]?.targetPlayerId === playerHere;
+          rebuild(withNpcTarget(setup, activeNpcIndex, alreadyChasing ? null : playerHere), seed);
+        }
+        return;
+      }
+      case 'npc-path': {
+        const existing = npcIndexAt(tile);
+        if (existing !== null) setSelectedNpcIndex(existing);
+        else addWalk({ kind: 'npc', index: activeNpcIndex }, tile);
+        return;
+      }
+      case 'player':
+      case 'splasher':
+      case 'blocker': {
+        const existing = playerIndexAt(tile);
+        if (existing !== null && !modifiers.shift) {
+          if (!isDragContinuation) pickPlayer(existing, true);
+          return;
+        }
+        break;
+      }
+      case 'player-target': {
+        const playerHere = playerIndexAt(tile);
+        const npcHere = npcIndexAt(tile);
+        if (playerHere !== null) pickPlayer(playerHere, false);
+        else if (npcHere !== null && selectedPlayerId !== null) rebuild(withPlayerAttack(setup, selectedPlayerId, npcHere), seed);
+        return;
+      }
+      case 'player-path': {
+        const playerHere = playerIndexAt(tile);
+        if (playerHere !== null) {
+          pickPlayer(playerHere, false);
+        } else if (selectedPlayerId !== null && walkNow) {
+          sendPlayerTo(simulation, selectedPlayerId, tile);
+          setFrame((previous) => previous + 1);
+        } else if (selectedPlayerId !== null) {
+          addWalk({ kind: 'player', index: selectedPlayerId }, tile);
+        }
         return;
       }
     }
 
-    if (activeTool === 'move-player') {
-      if (isDragContinuation) return;
-      const playerHere = simulation.players.find((player) => sameTile(player.tile, tile));
-      if (playerHere) {
-        setSelectedPlayerId(playerHere.id);
-      } else if (selectedPlayerId !== null) {
-        sendPlayerTo(simulation, selectedPlayerId, tile);
-        setFrame((previous) => previous + 1);
-      }
-      return;
-    }
-
-    const nextSetup = applyEditorTool(setup, activeTool, target, { low: wallHeight === 'low', selectedNpc: activeNpcIndex, doorSwing, diagonalSwing });
+    const paintTool = paintToolFor(tool);
+    if (!paintTool) return;
+    const nextSetup = applyEditorTool(setup, paintTool, target, { low: wallIsLow, selectedNpc: activeNpcIndex, doorSwing, diagonalSwing });
     if (nextSetup === setup) return;
-    if (activeTool === 'npc-add') setSelectedNpcIndex(nextSetup.npcs.length - 1);
+    if (paintTool === 'npc-add') setSelectedNpcIndex(nextSetup.npcs.length - 1);
+    const addedPlayer = nextSetup.players.length > setup.players.length;
     rebuild(nextSetup, seed);
+    if (addedPlayer) setSelectedPlayerId(nextSetup.players.length - 1);
   }
 
   function commitBrush(line: BrushLine) {
@@ -374,13 +654,43 @@ export default function NpcWalkSimulatorView() {
             withDoors(setup, line.edges, doorSwing),
             line.diagonals.map((diagonal) => ({ ...diagonal, open: false, swing: diagonalSwing })),
           )
-        : withDiagonalWalls(withWalls(setup, line.edges, wallHeight === 'low'), line.diagonals, wallHeight === 'low');
+        : withDiagonalWalls(withWalls(setup, line.edges, wallIsLow), line.diagonals, wallIsLow);
     if (nextSetup !== setup) rebuild(nextSetup, seed);
   }
 
   function removeSelectedNpc() {
     const nextSetup = withoutNpc(setup, activeNpcIndex);
+    if (nextSetup === setup) return;
+    setNpcOverlays([]);
+    rebuild(nextSetup, seed);
+  }
+
+  function deleteSelection() {
+    if (selection.length === 0) return;
+    const nextSetup = deleteSelectables(setup, selection);
+    if (nextSetup.npcs.length !== setup.npcs.length) setNpcOverlays([]);
+    if (nextSetup.players.length !== setup.players.length) setSelectedPlayerId(null);
+    if (nextSetup !== setup) rebuild(nextSetup, seed, []);
+    else setSelection([]);
+  }
+
+  function rotate() {
+    if (tool === 'door') {
+      setDoorSwing(nextDoorSwing(doorSwing));
+      setDiagonalSwing(nextDiagonalSwing(diagonalSwing));
+      return;
+    }
+    const nextSetup = rotateSelectables(setup, selection);
     if (nextSetup !== setup) rebuild(nextSetup, seed);
+  }
+
+  function changeOverlays(patch: Partial<NpcOverlayVisibility>) {
+    setNpcOverlays((previous) => {
+      const next = [...previous];
+      while (next.length < setup.npcs.length) next.push(ALL_OVERLAYS_VISIBLE);
+      next[activeNpcIndex] = { ...(next[activeNpcIndex] ?? ALL_OVERLAYS_VISIBLE), ...patch };
+      return next;
+    });
   }
 
   function togglePlayerSpeed() {
@@ -394,14 +704,98 @@ export default function NpcWalkSimulatorView() {
     setFrame((previous) => previous + 1);
   }
 
+  function resetRun() {
+    setIsPlaying(false);
+    rebuild(setup, seed);
+  }
+
+  function stepOnce() {
+    setIsPlaying(false);
+    stepSimulation();
+  }
+
+  function selectGroup(group: SceneToolGroup) {
+    chooseTool(variantByGroup[group.id]);
+  }
+
+  const keyActions = useRef({ togglePanel, chooseTool, selectGroup, deleteSelection, rotate, resetRun, stepOnce, stepBack, tool });
+  useEffect(() => {
+    keyActions.current = { togglePanel, chooseTool, selectGroup, deleteSelection, rotate, resetRun, stepOnce, stepBack, tool };
+  });
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (isTextEntry(event.target)) return;
+      const actions = keyActions.current;
+      const hasModifier = event.ctrlKey || event.metaKey;
+      const digitGroup = event.code.startsWith('Digit') ? groupForDigit(event.code.slice('Digit'.length)) : undefined;
+      if (hasModifier && !event.shiftKey && !event.altKey && digitGroup) {
+        event.preventDefault();
+        actions.selectGroup(digitGroup);
+        return;
+      }
+      if (hasModifier && event.code === 'Space') {
+        event.preventDefault();
+        if (!event.repeat) actions.resetRun();
+        return;
+      }
+      if (hasModifier || event.altKey) return;
+      switch (event.code) {
+        case 'Tab':
+          event.preventDefault();
+          actions.chooseTool(cycleVariant(actions.tool, event.shiftKey ? -1 : 1));
+          break;
+        case 'KeyR':
+          actions.rotate();
+          break;
+        case 'Space':
+          event.preventDefault();
+          if (!event.repeat) setIsPlaying((previous) => !previous);
+          break;
+        case 'ArrowRight':
+          event.preventDefault();
+          actions.stepOnce();
+          break;
+        case 'ArrowLeft':
+          event.preventDefault();
+          actions.stepBack();
+          break;
+        case 'Delete':
+        case 'Backspace':
+          event.preventDefault();
+          actions.deleteSelection();
+          break;
+        case 'Escape':
+          setOpenPanels((previous) => new Set([...previous].filter((id) => id !== 'shortcuts')));
+          setSelection([]);
+          break;
+        default:
+          if (event.key === '?' || (event.shiftKey && event.code === 'Slash')) keyActions.current.togglePanel('shortcuts');
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  function openSharedState(state: SharedState) {
+    setTargetTile(state.targetTile);
+    setWalkTarget(null);
+    setDoorTarget(null);
+    setSelectedNpcIndex(0);
+    setNpcOverlays([]);
+    setCamera(null);
+    rebuild(state.setup, state.seed, []);
+  }
+
   function startNewScene() {
     clearSavedScene();
     setTargetTile(null);
     setWalkTarget(null);
     setDoorTarget(null);
     setSelectedNpcIndex(0);
+    setNpcOverlays([]);
     setCamera(null);
-    rebuild(INITIAL_SETUP, randomSeed());
+    rebuild(INITIAL_SETUP, randomSeed(), []);
   }
 
   function toggleAttacksPaused(paused: boolean) {
@@ -417,18 +811,32 @@ export default function NpcWalkSimulatorView() {
     setIsPlaying(false);
   }
 
+  async function runDespawn() {
+    const runs = Math.max(1, Math.min(despawnRuns, 5000));
+    const maxTicks = despawnUntilDespawn ? RUN_UNTIL_DESPAWN_CEILING_TICKS : Math.max(1, despawnMaxTicks);
+    const batchSeed = despawnFreshSeeds ? randomSeed() : seed;
+    const controller = new AbortController();
+    despawnAbort.current = controller;
+    setIsPlaying(false);
+    setDespawnProgress({ completedRuns: 0, runs });
+
+    const result = await runDespawnTest(
+      setup,
+      { runs, maxTicks, seed: batchSeed, npcIndex: activeNpcIndex },
+      { signal: controller.signal, onProgress: setDespawnProgress },
+    );
+
+    if (despawnAbort.current !== controller) return;
+    despawnAbort.current = null;
+    setDespawnProgress(null);
+    setDespawnResult(result);
+  }
+
   const elapsedSeconds = (simulation.tick * SERVER_TICK_MS) / 1000;
 
   const panelBodies: Record<PanelId, ReactNode> = {
     rules: (
-      <SimulatorControls
-        setup={setup}
-        rules={rules}
-        npcIndex={activeNpcIndex}
-        onSelectNpc={setSelectedNpcIndex}
-        onRemoveNpc={removeSelectedNpc}
-        onSetupChange={(next) => rebuild(next, seed)}
-      />
+      <SimulatorControls setup={setup} rules={rules} onSetupChange={(next) => rebuild(next, seed)} />
     ),
     sequence: (
       <SequencePanel
@@ -443,15 +851,12 @@ export default function NpcWalkSimulatorView() {
     ),
     view: (
       <>
-        <Checkbox label="Wander range" checked={showWanderRange} onChange={setShowWanderRange} />
-        <Checkbox label="Max range" checked={showMaxRange} onChange={setShowMaxRange} />
-        <Checkbox label="Aggression range" checked={showAggressionRange} onChange={setShowAggressionRange} />
         <Checkbox label="Block flags" checked={showBlockFlags} onChange={setShowBlockFlags} />
         <Checkbox label="Pause attacks" checked={simulation.attacksPaused} onChange={toggleAttacksPaused} />
         <Hint>
-          Orange dashes are the wander range, yellow dots the max range and red dots the aggression range (a plus shape: one tile past
-          the max range straight out from each side, no corners). A splasher attacks from up to 10 tiles with line of sight, shown as a
-          solid red line when it can attack and a dotted grey one when it can&apos;t.
+          A splasher attacks from up to 10 tiles with line of sight, shown as a solid red line when it can attack and a dotted grey
+          one when it can&apos;t. A dotted line in an NPC&apos;s colour joins it to the player it always targets. The range and
+          destination overlays are switched per NPC in the NPC tool&apos;s settings.
         </Hint>
       </>
     ),
@@ -462,7 +867,8 @@ export default function NpcWalkSimulatorView() {
         <StatRow label="Position" value={isNpcDespawned(npc) ? 'Despawned' : formatTile(npc.tile)} />
         <StatRow label="Spawn" value={formatTile(npc.spawn)} />
         <StatRow label="Destination" value={npc.destination ? formatTile(npc.destination) : 'Idle'} />
-        <StatRow label="Blocked for" value={`${npc.blockedTicks} ticks`} />
+        {npc.targetPlayerId !== null && <StatRow label="Always targets" value={`Player ${npc.targetPlayerId}`} />}
+        <StatRow label="Despawn countdown (not moved)" value={isExemptFromStuckDespawn(npc) ? 'Not counting (stationary)' : `${ticksUntilStuckDespawn(simulation, npc)} ticks`} />
         <StatRow label="Combat" value={describeCombat(simulation, npc)} />
         <StatRow label="Ranges (wander / max / aggression)" value={`${npc.wanderRange} / ${npc.maxRange} / ${npc.aggressionRange}`} />
         {simulation.npcs.length > 1 && (
@@ -472,7 +878,11 @@ export default function NpcWalkSimulatorView() {
               <StatRow
                 key={other.index}
                 label={`NPC ${other.index}`}
-                value={isNpcDespawned(other) ? 'Despawned' : `${formatTile(other.tile)} · ${describeCombat(simulation, other)}`}
+                value={
+                  isNpcDespawned(other)
+                    ? 'Despawned'
+                    : `${formatTile(other.tile)} · ${describeCombat(simulation, other)}${isExemptFromStuckDespawn(other) ? '' : ` · despawns in ${ticksUntilStuckDespawn(simulation, other)}`}`
+                }
               />
             ))}
           </>
@@ -481,6 +891,16 @@ export default function NpcWalkSimulatorView() {
     ),
     heatmap: (
       <>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+          <button type="button" style={buttonStyle(isPickingTarget)} onClick={() => setIsPickingTarget((previous) => !previous)}>
+            {isPickingTarget ? 'Click a tile…' : 'Pick target tile'}
+          </button>
+          {targetTile && (
+            <button type="button" style={buttonStyle(false)} onClick={() => setTargetTile(null)}>
+              Clear target
+            </button>
+          )}
+        </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
           <label style={{ color: colors.textMuted, fontSize: '0.85rem' }}>
             Runs{' '}
@@ -511,28 +931,76 @@ export default function NpcWalkSimulatorView() {
         <Hint>
           {targetTile
             ? `Target tile (${targetTile.x}, ${targetTile.y}) is set; run again to measure how long the NPC takes to reach it.`
-            : 'Pick the Target tile tool and click a tile to measure how long the NPC takes to reach it.'}
+            : 'Pick a target tile to measure how long the NPC takes to reach it.'}
         </Hint>
         {heatmap && <HeatmapStats heatmap={heatmap} targetTile={targetTile} showHeatmap={showHeatmap} onShowHeatmapChange={setShowHeatmap} />}
       </>
     ),
+    despawn: (
+      <>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+          <label style={{ color: colors.textMuted, fontSize: '0.85rem' }}>
+            Runs{' '}
+            <input type="number" min={1} style={smallInputStyle} value={despawnRuns} onChange={(event) => setDespawnRuns(Number(event.target.value) || 1)} />
+          </label>
+          <label style={{ color: despawnUntilDespawn ? colors.textFaint : colors.textMuted, fontSize: '0.85rem' }}>
+            Give up after (ticks){' '}
+            <input
+              type="number"
+              min={1}
+              style={smallInputStyle}
+              value={despawnMaxTicks}
+              disabled={despawnUntilDespawn}
+              onChange={(event) => setDespawnMaxTicks(Number(event.target.value) || 1)}
+            />
+          </label>
+          {despawnProgress ? (
+            <button type="button" style={buttonStyle(false)} onClick={() => despawnAbort.current?.abort()}>
+              Cancel
+            </button>
+          ) : (
+            <button type="button" style={buttonStyle(false)} onClick={runDespawn}>
+              Run
+            </button>
+          )}
+        </div>
+        <Checkbox label="Run each until it despawns" checked={despawnUntilDespawn} onChange={setDespawnUntilDespawn} />
+        <Checkbox label="New random seeds on every Run" checked={despawnFreshSeeds} onChange={setDespawnFreshSeeds} />
+        <Hint>
+          Replays this scene from tick 0 for the selected NPC, each run with its own random seed, and records when it first
+          despawns. {despawnFreshSeeds ? 'Press Run again for a fresh sample.' : 'Seeds follow the scene seed, so Run repeats the same result.'}
+          {despawnUntilDespawn &&
+            ` There is no tick limit, but a run still stops at ${RUN_UNTIL_DESPAWN_CEILING_TICKS.toLocaleString()} ticks (${formatDuration(RUN_UNTIL_DESPAWN_CEILING_TICKS)}) so a scene that never despawns cannot run forever.`}
+        </Hint>
+        {despawnProgress && (
+          <StatRow label="Running…" value={`${despawnProgress.completedRuns.toLocaleString()} of ${despawnProgress.runs.toLocaleString()} runs`} />
+        )}
+        {despawnResult && <DespawnStats result={despawnResult} />}
+      </>
+    ),
+    shortcuts: <ShortcutsList />,
     share: (
       <>
-        <CopyableField
-          label="Link to this setup"
-          value={shareUrlFor(encodedShare)}
-          hint="Opens with the same walls, obstacles, players and their action sequences, NPC ranges, rules, seed and target tile, starting from tick 0. The address bar keeps updating as you edit, so you can also copy it from there."
-        />
+        <button type="button" style={buttonStyle(false)} onClick={createShareLink} disabled={shareStatus === 'creating'}>
+          {shareStatus === 'creating' ? 'Creating link…' : 'Create short link'}
+        </button>
+        {shareLink && (
+          <CopyableField
+            label="Link to this setup"
+            value={shareLink.url}
+            hint={
+              shareLink.encoded === encodedShare
+                ? 'Opens with the same walls, obstacles, players and their action sequences, NPC ranges, rules, seed and target tile, starting from tick 0.'
+                : 'The scene has changed since this link was made; create a new link to share the current one.'
+            }
+          />
+        )}
+        {shareStatus === 'failed' && <Hint>The link could not be created. Check your connection and try again.</Hint>}
         <button type="button" style={buttonStyle(false)} onClick={startNewScene} title="Clears the saved scene and starts again with one NPC">
           Start a new scene
         </button>
-        <Hint>Every edit is saved in this browser, so reloading the page brings your scene back.</Hint>
-        {isShareTooLong && (
-          <Hint>
-            This setup is too large for a reliable link, so the address bar is no longer updated. Remove some walls or obstacles
-            to share it.
-          </Hint>
-        )}
+        <Hint>Scenes are stored on the server when you create a link, so their size is not limited. Every edit is also saved in this browser, so reloading the page brings your scene back.</Hint>
+        {sceneLoadFailed && <Hint>The shared scene could not be opened; the link may be wrong or expired.</Hint>}
       </>
     ),
     log: (
@@ -558,6 +1026,12 @@ export default function NpcWalkSimulatorView() {
         background: colors.bg,
         color: colors.text,
       }}
+      onClick={(event) => {
+        if (event.target instanceof HTMLElement) event.target.closest('button')?.blur();
+      }}
+      onPointerUp={(event) => {
+        if (event.target instanceof HTMLInputElement && event.target.type === 'range') event.target.blur();
+      }}
     >
       <SimulatorCanvas
         top={viewTop}
@@ -565,8 +1039,9 @@ export default function NpcWalkSimulatorView() {
         camera={camera}
         onCameraChange={setCamera}
         onPointerTarget={handlePointerTarget}
+        onPointerRelease={finishDrag}
         onHoverTarget={(target) => setHoverTarget((previous) => (sameHoverTarget(previous, target) ? previous : target))}
-        isBrushTool={tool === 'wall' || tool === 'door'}
+        isBrushTool={isBrushSceneTool(tool)}
         onBrushPreview={setBrushPreview}
         onBrushCommit={commitBrush}
         view={{
@@ -575,39 +1050,82 @@ export default function NpcWalkSimulatorView() {
           heatmap,
           showHeatmap,
           showBlockFlags,
-          showWanderRange,
-          showMaxRange,
-          showAggressionRange,
+          npcOverlays,
+          selection,
+          marquee,
           selectedPlayerId,
           brushPreview,
           brushPreviewKind: tool === 'door' ? 'door' : 'wall',
-          brushPreviewLow: wallHeight === 'low',
+          brushPreviewLow: wallIsLow,
           doorSwing,
           diagonalSwing,
-          doorHoverEdge: tool === 'door' && hoverTarget?.isNearEdge ? hoverTarget.nearestEdge : null,
-          doorHoverDiagonal:
-            tool === 'door' && hoverTarget && !hoverTarget.isNearEdge
+          hoverEdge: isBrushSceneTool(tool) && hoverTarget?.isNearEdge ? hoverTarget.nearestEdge : null,
+          hoverDiagonal:
+            isBrushSceneTool(tool) && hoverTarget && !hoverTarget.isNearEdge
               ? { ...hoverTarget.tile, orientation: hoverTarget.nearestDiagonal }
               : null,
+          pillarHoverPreview: tool === 'pillar' && hoverTarget ? { ...hoverTarget.tile, corner: hoverTarget.nearestCorner } : null,
+          obstacleHoverTile: tool === 'obstacle' && hoverTarget ? hoverTarget.tile : null,
           selectedNpcIndex: activeNpcIndex,
           targetTile,
         }}
       />
 
-      <Compass top={viewTop} onTopChange={changeViewTop} />
+      <div
+        style={{
+          position: 'absolute',
+          top: 58,
+          left: 12,
+          display: 'flex',
+          flexDirection: 'row',
+          alignItems: 'flex-start',
+          gap: 10,
+          pointerEvents: 'none',
+        }}
+      >
+        <Compass top={viewTop} onTopChange={changeViewTop} onFitView={() => setCamera(null)} />
+        {hasToolSettings(tool, setup, selection) && (
+        <ToolSettings
+          tool={tool}
+          setup={setup}
+          currentTick={simulation.tick}
+          selection={selection}
+          onDeleteSelection={deleteSelection}
+          npcIndex={activeNpcIndex}
+          onSelectNpc={setSelectedNpcIndex}
+          onRemoveNpc={removeSelectedNpc}
+          overlays={npcOverlays[activeNpcIndex] ?? ALL_OVERLAYS_VISIBLE}
+          onOverlaysChange={changeOverlays}
+          doorSwing={doorSwing}
+          onDoorSwingChange={setDoorSwing}
+          diagonalSwing={diagonalSwing}
+          onDiagonalSwingChange={setDiagonalSwing}
+          onRotate={rotate}
+          selectedPlayerIndex={selectedPlayerId !== null && selectedPlayerId < setup.players.length ? selectedPlayerId : null}
+          onSelectPlayer={setSelectedPlayerId}
+          playerSpeed={selectedPlayer ? selectedPlayer.speed : null}
+          onTogglePlayerSpeed={togglePlayerSpeed}
+          pathTick={pathTick}
+          onPathTickChange={setPathTick}
+          walkNow={walkNow}
+          onWalkNowChange={setWalkNow}
+          onSetupChange={(next) => rebuild(next, seed)}
+        />
+        )}
+      </div>
 
       <div
         style={{
           position: 'absolute',
           bottom: 84,
           left: 12,
-          right: 76,
+          right: 300,
           textAlign: 'center',
           pointerEvents: 'none',
         }}
       >
         <Hint>
-          Scroll to zoom · right or middle drag, or Space + drag, to pan · Ctrl + click erases
+          Scroll to zoom · right or middle drag to pan · Ctrl + click selects · Del deletes the selection · ? lists every shortcut
           {hoverTarget ? ` · ${describeHoveredTile(hoverTarget.tile, heatmap)}` : ''}
         </Hint>
       </div>
@@ -622,6 +1140,7 @@ export default function NpcWalkSimulatorView() {
             onToggle={() => togglePanel(panel.id)}
           />
         ))}
+
       </div>
 
       <div
@@ -629,7 +1148,7 @@ export default function NpcWalkSimulatorView() {
           position: 'absolute',
           top: 12,
           right: 70,
-          bottom: 84,
+          bottom: 140,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'flex-end',
@@ -646,34 +1165,23 @@ export default function NpcWalkSimulatorView() {
         ))}
       </div>
 
-      <BottomBar
-        tool={tool}
-        onToolChange={setTool}
-        isPlaying={isPlaying}
-        onTogglePlaying={() => setIsPlaying((previous) => !previous)}
-        onStep={() => {
-          setIsPlaying(false);
-          stepSimulation();
-        }}
-        onStepBack={stepBack}
-        canStepBack={rewindDepth > 0}
-        tick={simulation.tick}
-        onReset={() => {
-          setIsPlaying(false);
-          rebuild(setup, seed);
-        }}
-        speed={speed}
-        onSpeedChange={setSpeed}
-        onFitView={() => setCamera(null)}
-        wallHeight={wallHeight}
-        onWallHeightChange={setWallHeight}
-        doorSwing={doorSwing}
-        onDoorSwingChange={setDoorSwing}
-        diagonalSwing={diagonalSwing}
-        onDiagonalSwingChange={setDiagonalSwing}
-        selectedPlayerSpeed={selectedPlayer ? selectedPlayer.speed : null}
-        onTogglePlayerSpeed={togglePlayerSpeed}
-      />
+      <div style={{ position: 'absolute', left: '50%', bottom: 12, transform: 'translateX(-50%)', pointerEvents: 'none' }}>
+        <SceneToolBar tool={tool} variantByGroup={variantByGroup} onSelectGroup={selectGroup} onSelectTool={chooseTool} />
+      </div>
+
+      <div style={{ position: 'absolute', right: 76, bottom: 12, pointerEvents: 'none' }}>
+        <TimeControls
+          isPlaying={isPlaying}
+          tick={simulation.tick}
+          canStepBack={rewindDepth > 0}
+          speed={speed}
+          onTogglePlaying={() => setIsPlaying((previous) => !previous)}
+          onStep={stepOnce}
+          onStepBack={stepBack}
+          onReset={resetRun}
+          onSpeedChange={setSpeed}
+        />
+      </div>
     </div>
   );
 }

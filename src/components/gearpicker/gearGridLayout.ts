@@ -7,8 +7,8 @@ export const GRID_COLS = 3;
 export const GRID_ROWS = 5;
 
 export const ROW_HORIZONTAL_GAP: Partial<Record<number, number>> = {
-  3: 14,
-  5: 14
+  3: 15,
+  5: 15
 };
 
 function horizontalGapForRow(row: number): number {

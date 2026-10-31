@@ -7,6 +7,7 @@ import {
   withDiagonalWalls,
   withDoors,
   withNpcStart,
+  withNpcTarget,
   withoutNpc,
   withWalls,
   addActionError,
@@ -19,6 +20,8 @@ import {
   removeActionError,
   withPlayerAction,
   withoutPlayerAction,
+  withPillar,
+  withoutPillar,
 } from './editorTools';
 import type { PointerTarget } from './pointerTarget';
 
@@ -29,6 +32,8 @@ const target = (overrides: Partial<PointerTarget> = {}): PointerTarget => ({
   nearestEdge: { x: 4, y: 3, side: 'east' },
   isNearEdge: true,
   nearestDiagonal: 'slash',
+  nearestCorner: 'ne',
+  isNearCorner: false,
   ...overrides,
 });
 
@@ -432,5 +437,70 @@ describe('door swing', () => {
     expect(findDoorTargetAt(placed, target({ isNearEdge: false }))).toEqual({ kind: 'diagonal', tile: { x: 4, y: 3 } });
     expect(findDoorTargetAt(placed, target({ tile: { x: 5, y: 3 }, isNearEdge: false }))).toEqual({ kind: 'diagonal', tile: { x: 4, y: 3 } });
     expect(findDoorTargetAt(placed, target({ tile: { x: 9, y: 9 }, isNearEdge: false }))).toBeNull();
+  });
+});
+
+describe('NPC target players', () => {
+  const threePlayers: SimulationSetup = {
+    blockedTiles: [],
+    npcs: [{ spawn: { x: 0, y: 0 } }, { spawn: { x: 30, y: 0 } }],
+    players: [{ tile: { x: 5, y: 5 } }, { tile: { x: 6, y: 6 } }, { tile: { x: 7, y: 7 } }],
+  };
+
+  it('sets and clears the player an NPC targets', () => {
+    const targeted = withNpcTarget(threePlayers, 1, 2);
+    expect(targeted.npcs[1].targetPlayerId).toBe(2);
+    expect(targeted.npcs[0]).toBe(threePlayers.npcs[0]);
+
+    const cleared = withNpcTarget(targeted, 1, null);
+    expect(cleared.npcs[1]).toEqual({ spawn: { x: 30, y: 0 } });
+    expect('targetPlayerId' in cleared.npcs[1]).toBe(false);
+  });
+
+  it('ignores a player or NPC that does not exist', () => {
+    expect(withNpcTarget(threePlayers, 0, 3)).toBe(threePlayers);
+    expect(withNpcTarget(threePlayers, 5, 0)).toBe(threePlayers);
+  });
+
+  it('keeps pointing at the same player when an earlier one is erased', () => {
+    const targeted = withNpcTarget(threePlayers, 0, 2);
+    const erased = applyEditorTool(targeted, 'erase', target({ tile: { x: 5, y: 5 }, isNearEdge: false }));
+    expect(erased.players.map((player) => player.tile.x)).toEqual([6, 7]);
+    expect(erased.npcs[0].targetPlayerId).toBe(1);
+  });
+
+  it('drops the target when the targeted player is erased', () => {
+    const targeted = withNpcTarget(threePlayers, 0, 1);
+    const erased = applyEditorTool(targeted, 'erase', target({ tile: { x: 6, y: 6 }, isNearEdge: false }));
+    expect(erased.players).toHaveLength(2);
+    expect('targetPlayerId' in erased.npcs[0]).toBe(false);
+  });
+});
+
+describe('pillars', () => {
+  it('places a pillar at exactly the tile and corner clicked, for all 4 corners', () => {
+    for (const corner of ['ne', 'nw', 'se', 'sw'] as const) {
+      const placed = withPillar(empty, { x: 4, y: 3 }, corner);
+      expect(placed.pillars).toEqual([{ x: 4, y: 3, corner }]);
+    }
+  });
+
+  it('refuses a second pillar at the same physical corner, however it is described', () => {
+    const placed = withPillar(empty, { x: 4, y: 3 }, 'se');
+    // (4,3) 'se' canonicalizes to the same ne/nw-style corner as (5,2) 'nw'
+    const again = withPillar(placed, { x: 5, y: 2 }, 'nw');
+    expect(again).toBe(placed);
+  });
+
+  it('erases the pillar at a corner regardless of which tile/corner placed it', () => {
+    const placed = withPillar(empty, { x: 4, y: 3 }, 'ne');
+    // (4,3) 'ne' canonicalizes the same as (5,4) 'sw'
+    const erased = withoutPillar(placed, { x: 5, y: 4 }, 'sw');
+    expect(erased.pillars).toEqual([]);
+  });
+
+  it('applyEditorTool stores the pointer target corner directly, not a canonicalized one', () => {
+    const placed = applyEditorTool(empty, 'pillar', target({ tile: { x: 4, y: 3 }, nearestCorner: 'sw' }));
+    expect(placed.pillars).toEqual([{ x: 4, y: 3, corner: 'sw' }]);
   });
 });

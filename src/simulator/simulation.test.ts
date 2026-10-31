@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { runBatch } from './batch';
 import { tileKey } from './grid';
-import { advanceTick, createSimulation, isNpcDespawned, isNpcInCombat, sendPlayerTo, setAttacksPaused } from './simulation';
+import { advanceTick, createSimulation, isNpcDespawned, isNpcInCombat, sendPlayerTo, setAttacksPaused, ticksUntilStuckDespawn } from './simulation';
 import type { SimulationSetup } from './simulation';
 import { chebyshevDistance } from './tile';
 
@@ -82,11 +82,32 @@ describe('random walk', () => {
     const events = advanceTick(state);
     expect(events.map((event) => event.type)).toEqual(['npc-path-abandoned']);
     expect(state.npcs[0].destination).toBeNull();
-    expect(state.npcs[0].blockedTicks).toBe(0);
+    expect(state.npcs[0].unmovedTicks).toBe(1);
   });
 });
 
 describe('tile blocking', () => {
+  it('cannot step diagonally between two blocked tiles', () => {
+    const setup = baseSetup({ players: [{ tile: { x: 2, y: 1 } }, { tile: { x: 1, y: 2 } }] });
+    const state = createSimulation(setup, 1);
+    state.npcs[0].destination = { x: 4, y: 4 };
+
+    const events = advanceTick(state);
+
+    expect(events.map((event) => event.type)).toEqual(['npc-blocked']);
+    expect(state.npcs[0].tile).toEqual({ x: 1, y: 1 });
+    expect(state.npcs[0].destination).toEqual({ x: 4, y: 4 });
+  });
+
+  it('does not cut a diagonal corner past a single blocked tile, stepping straight instead', () => {
+    const setup = baseSetup({ players: [{ tile: { x: 2, y: 1 } }] });
+    const state = createSimulation(setup, 1);
+    state.npcs[0].destination = { x: 4, y: 4 };
+
+    expect(advanceTick(state).map((event) => event.type)).toEqual(['npc-moved']);
+    expect(state.npcs[0].tile).toEqual({ x: 1, y: 2 });
+  });
+
   it('halts at an occupied tile but keeps the path', () => {
     const setup = baseSetup({ players: [{ tile: { x: 2, y: 1 } }] });
     const state = createSimulation(setup, 1);
@@ -97,7 +118,7 @@ describe('tile blocking', () => {
     expect(events.map((event) => event.type)).toEqual(['npc-blocked']);
     expect(state.npcs[0].tile).toEqual({ x: 1, y: 1 });
     expect(state.npcs[0].destination).toEqual({ x: 5, y: 1 });
-    expect(state.npcs[0].blockedTicks).toBe(1);
+    expect(state.npcs[0].unmovedTicks).toBe(1);
   });
 
   it('resumes the old path once the tile is free', () => {
@@ -177,6 +198,55 @@ describe('blockers', () => {
 });
 
 describe('stuck NPCs', () => {
+  it('despawns an NPC that has not moved for the stuck limit even if it never tried to move', () => {
+    const setup = baseSetup({
+      npcs: [{ spawn: { x: 1, y: 1 }, wanderRange: 3, respawnDelayTicks: 2 }],
+      rules: { moveChancePerTick: 0, shufflePids: false, stuckDespawnTicks: 5 },
+    });
+    const state = createSimulation(setup, 1);
+
+    for (let i = 0; i < 4; i++) advanceTick(state);
+    expect(ticksUntilStuckDespawn(state, state.npcs[0])).toBe(1);
+    expect(isNpcDespawned(state.npcs[0])).toBe(false);
+
+    advanceTick(state);
+    expect(isNpcDespawned(state.npcs[0])).toBe(true);
+  });
+
+  it('never despawns a stationary NPC with no walk in progress', () => {
+    const setup = baseSetup({
+      npcs: [{ spawn: { x: 1, y: 1 }, wanderRange: 0 }],
+      rules: { moveChancePerTick: 0, shufflePids: false, stuckDespawnTicks: 5 },
+    });
+    const state = createSimulation(setup, 1);
+    for (let i = 0; i < 20; i++) advanceTick(state);
+    expect(isNpcDespawned(state.npcs[0])).toBe(false);
+    expect(ticksUntilStuckDespawn(state, state.npcs[0])).toBe(5);
+  });
+
+  it('counts down a stationary NPC once it is ordered to walk and cannot move', () => {
+    const setup = baseSetup({
+      npcs: [{ spawn: { x: 1, y: 1 }, wanderRange: 0, respawnDelayTicks: 2 }],
+      players: [{ tile: { x: 2, y: 1 } }],
+      rules: { moveChancePerTick: 0, shufflePids: false, stuckDespawnTicks: 3 },
+    });
+    const state = createSimulation(setup, 1);
+    state.npcs[0].destination = { x: 5, y: 1 };
+    for (let i = 0; i < 3; i++) advanceTick(state);
+    expect(isNpcDespawned(state.npcs[0])).toBe(true);
+  });
+
+  it('resets the countdown to the full limit whenever the NPC moves', () => {
+    const setup = baseSetup({ rules: { moveChancePerTick: 0, shufflePids: false, stuckDespawnTicks: 10 } });
+    const state = createSimulation(setup, 1);
+    for (let i = 0; i < 3; i++) advanceTick(state);
+    expect(ticksUntilStuckDespawn(state, state.npcs[0])).toBe(7);
+
+    state.npcs[0].destination = { x: 4, y: 1 };
+    advanceTick(state);
+    expect(ticksUntilStuckDespawn(state, state.npcs[0])).toBe(10);
+  });
+
   it('despawns after the stuck limit and respawns at the spawn tile after the delay', () => {
     const setup = baseSetup({
       npcs: [{ spawn: { x: 1, y: 1 }, respawnDelayTicks: 2 }],
@@ -186,11 +256,11 @@ describe('stuck NPCs', () => {
     const state = createSimulation(setup, 1);
     state.npcs[0].destination = { x: 5, y: 1 };
 
-    for (let i = 0; i < 3; i++) advanceTick(state);
+    for (let i = 0; i < 2; i++) advanceTick(state);
     expect(isNpcDespawned(state.npcs[0])).toBe(false);
 
-    const fourth = advanceTick(state);
-    expect(fourth.map((event) => event.type)).toContain('npc-despawned');
+    const third = advanceTick(state);
+    expect(third.map((event) => event.type)).toContain('npc-despawned');
     expect(flagAt(state, 1, 1)).toBe(false);
 
     advanceTick(state);
@@ -200,7 +270,7 @@ describe('stuck NPCs', () => {
     expect(sixth.map((event) => event.type)).toEqual(['npc-respawned']);
     expect(state.npcs[0].tile).toEqual({ x: 1, y: 1 });
     expect(state.npcs[0].destination).toBeNull();
-    expect(state.npcs[0].blockedTicks).toBe(0);
+    expect(state.npcs[0].unmovedTicks).toBe(0);
     expect(flagAt(state, 1, 1)).toBe(true);
   });
 });
@@ -584,7 +654,7 @@ describe('combat', () => {
     for (let i = 0; i < 25; i++) advanceTick(state);
 
     expect(isNpcDespawned(state.npcs[0])).toBe(false);
-    expect(state.npcs[0].blockedTicks).toBe(0);
+    expect(state.npcs[0].unmovedTicks).toBe(0);
     expect(state.npcs[0].tile).toEqual({ x: 15, y: 15 });
   });
 
@@ -778,5 +848,104 @@ describe('several NPCs', () => {
     for (let i = 0; i < 3; i++) advanceTick(state);
     expect(state.npcs[0].lastAttackTick).toBeNull();
     expect(state.npcs[1].lastAttackTick).not.toBeNull();
+  });
+});
+
+describe('walking around other entities', () => {
+  it('slides along the next free step when a diagonal is occupied, and waits once none is left', () => {
+    const setup = baseSetup({
+      npcs: [
+        { spawn: { x: -3, y: 0 }, wanderRange: 5, actions: [{ tick: 1, type: 'walk', to: { x: 1, y: -3 } }] },
+        { spawn: { x: -1, y: -1 }, wanderRange: 0 },
+        { spawn: { x: -1, y: -3 }, wanderRange: 0 },
+      ],
+      players: [{ tile: { x: -1, y: -2 } }],
+    });
+    const state = createSimulation(setup, 1);
+    const walker = state.npcs[0];
+
+    const tiles = Array.from({ length: 5 }, () => {
+      advanceTick(state);
+      return { ...walker.tile };
+    });
+
+    expect(tiles).toEqual([{ x: -2, y: -1 }, { x: -2, y: -2 }, { x: -2, y: -3 }, { x: -2, y: -3 }, { x: -2, y: -3 }]);
+    expect(walker.destination).toEqual({ x: 1, y: -3 });
+  });
+});
+
+describe('targeting a player', () => {
+  const targeting = (overrides: Partial<SimulationSetup> = {}) =>
+    baseSetup({
+      npcs: [{ spawn: { x: 0, y: 0 }, wanderRange: 3, targetPlayerId: 0 }],
+      players: [{ tile: { x: 2, y: 0 } }],
+      ...overrides,
+    });
+
+  it('chases the player and stands next to it without anyone attacking', () => {
+    const state = createSimulation(targeting({ players: [{ tile: { x: 3, y: 2 } }] }), 1);
+    for (let i = 0; i < 6; i++) advanceTick(state);
+
+    const npc = state.npcs[0];
+    expect(chebyshevDistance(npc.tile, state.players[0].tile)).toBe(1);
+    expect(npc.combatMode).toBe('chasing');
+    expect(isNpcInCombat(state, npc)).toBe(true);
+  });
+
+  it('follows the player as it moves', () => {
+    const state = createSimulation(targeting({ players: [{ tile: { x: 2, y: 0 } }] }), 1);
+    for (let i = 0; i < 3; i++) advanceTick(state);
+    sendPlayerTo(state, 0, { x: 0, y: 4 });
+    for (let i = 0; i < 8; i++) advanceTick(state);
+
+    expect(chebyshevDistance(state.npcs[0].tile, state.players[0].tile)).toBeLessThanOrEqual(1);
+    expect(state.players[0].tile).toEqual({ x: 0, y: 4 });
+  });
+
+  it('never despawns while it holds the player in range', () => {
+    const setup = targeting({ rules: { moveChancePerTick: 0, shufflePids: false, stuckDespawnTicks: 5 } });
+    const state = createSimulation(setup, 1);
+    for (let i = 0; i < 40; i++) advanceTick(state);
+    expect(isNpcDespawned(state.npcs[0])).toBe(false);
+  });
+
+  it('ignores a player outside its aggression range instead of retreating', () => {
+    const setup = targeting({
+      npcs: [{ spawn: { x: 0, y: 0 }, wanderRange: 1, targetPlayerId: 0 }],
+      players: [{ tile: { x: 10, y: 0 } }],
+    });
+    const state = createSimulation(setup, 1);
+    for (let i = 0; i < 20; i++) advanceTick(state);
+
+    expect(state.npcs[0].combatMode).toBe('none');
+    expect(state.npcs[0].tile).toEqual({ x: 0, y: 0 });
+  });
+
+  it('picks the chase back up when the player walks into range', () => {
+    const setup = targeting({
+      npcs: [{ spawn: { x: 0, y: 0 }, wanderRange: 3, targetPlayerId: 0 }],
+      players: [{ tile: { x: 10, y: 0 } }],
+    });
+    const state = createSimulation(setup, 1);
+    for (let i = 0; i < 3; i++) advanceTick(state);
+    expect(state.npcs[0].combatMode).toBe('none');
+
+    sendPlayerTo(state, 0, { x: 4, y: 0 });
+    for (let i = 0; i < 8; i++) advanceTick(state);
+    expect(state.npcs[0].combatMode).toBe('chasing');
+    expect(chebyshevDistance(state.npcs[0].tile, state.players[0].tile)).toBeLessThanOrEqual(1);
+  });
+
+  it('leaves NPCs without a target alone', () => {
+    const state = createSimulation(targeting({ npcs: [{ spawn: { x: 0, y: 0 }, wanderRange: 3 }] }), 1);
+    for (let i = 0; i < 10; i++) advanceTick(state);
+    expect(state.npcs[0].combatMode).toBe('none');
+    expect(state.npcs[0].tile).toEqual({ x: 0, y: 0 });
+  });
+
+  it('ignores a target that does not exist', () => {
+    const state = createSimulation(targeting({ npcs: [{ spawn: { x: 0, y: 0 }, wanderRange: 3, targetPlayerId: 9 }] }), 1);
+    for (let i = 0; i < 10; i++) advanceTick(state);
+    expect(state.npcs[0].combatMode).toBe('none');
   });
 });

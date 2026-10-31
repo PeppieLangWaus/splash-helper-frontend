@@ -2,16 +2,17 @@ import type { BatchResult } from '../../simulator/batch';
 import { predictPath } from '../../simulator/followStep';
 import type { MoveOptions } from '../../simulator/followStep';
 import { diagonalDoorHinge, diagonalDoorOpenTile, doorOpenEdge, perpendicularOrientation, rangeBounds, tileFromKey, tileKey } from '../../simulator/grid';
-import type { DiagonalDoor, DiagonalSwing, DiagonalWall, Door, DoorSwing, WallEdge } from '../../simulator/grid';
+import type { DiagonalDoor, DiagonalSwing, DiagonalWall, Door, DoorSwing, Pillar, WallEdge } from '../../simulator/grid';
 import { hasLineOfSightToFootprint } from '../../simulator/lineOfSight';
 import { extractCheckpoints } from '../../simulator/playerPathing';
 import { retreatDirection } from '../../simulator/retreat';
-import { chaseDestination, isNpcDespawned, isNpcFrozen, isNpcInCombat, isNpcStunned } from '../../simulator/simulation';
+import { chaseDestination, isNpcDespawned, isNpcFrozen, isNpcInCombat, isExemptFromStuckDespawn, isNpcStunned, ticksUntilStuckDespawn } from '../../simulator/simulation';
 import type { NpcState, SimulationSetup, SimulationState } from '../../simulator/simulation';
 import { chebyshevDistance, sameTile } from '../../simulator/tile';
 import type { Tile } from '../../simulator/tile';
 import { colors } from '../../theme';
 import type { QuarterTurns } from './camera';
+import type { Selectable, TileRect } from './selection';
 import type { BrushLine } from './wallLine';
 
 export const CELL_SIZE = 24;
@@ -50,23 +51,34 @@ export interface WorldViewport {
   bottom: number;
 }
 
+export interface NpcOverlayVisibility {
+  wanderRange: boolean;
+  maxRange: boolean;
+  aggressionRange: boolean;
+  destination: boolean;
+}
+
+export const ALL_OVERLAYS_VISIBLE: NpcOverlayVisibility = { wanderRange: true, maxRange: true, aggressionRange: true, destination: true };
+
 export interface SimulationView {
   simulation: SimulationState;
   setup: SimulationSetup;
   heatmap: BatchResult | null;
   showHeatmap: boolean;
   showBlockFlags: boolean;
-  showWanderRange: boolean;
-  showMaxRange: boolean;
-  showAggressionRange: boolean;
+  npcOverlays: ReadonlyArray<NpcOverlayVisibility>;
+  selection: ReadonlyArray<Selectable>;
+  marquee: TileRect | null;
   selectedPlayerId: number | null;
   brushPreview: BrushLine;
   brushPreviewKind: 'wall' | 'door';
   brushPreviewLow: boolean;
   doorSwing: DoorSwing;
   diagonalSwing: DiagonalSwing;
-  doorHoverEdge: WallEdge | null;
-  doorHoverDiagonal: DiagonalWall | null;
+  hoverEdge: WallEdge | null;
+  hoverDiagonal: DiagonalWall | null;
+  pillarHoverPreview: Pillar | null;
+  obstacleHoverTile: Tile | null;
   selectedNpcIndex: number;
   targetTile: Tile | null;
   viewport: WorldViewport;
@@ -129,13 +141,15 @@ export function drawSimulation(ctx: CanvasRenderingContext2D, view: SimulationVi
 
   for (const npc of simulation.npcs) {
     ctx.globalAlpha = npc.index === view.selectedNpcIndex ? 1 : UNSELECTED_RANGE_ALPHA;
-    if (view.showAggressionRange) drawAggressionRange(ctx, npc, colors.dangerText);
-    if (view.showMaxRange) drawRangeBox(ctx, npc.spawn, npc.maxRange, colors.warningText, [2, 4], 1.5);
-    if (view.showWanderRange) drawRangeBox(ctx, npc.spawn, npc.wanderRange, npcColor(npc.index), [6, 4], 2);
+    const overlays = view.npcOverlays[npc.index] ?? ALL_OVERLAYS_VISIBLE;
+    if (overlays.aggressionRange) drawAggressionRange(ctx, npc, colors.dangerText);
+    if (overlays.maxRange) drawRangeBox(ctx, npc.spawn, npc.maxRange, colors.warningText, [2, 4], 1.5);
+    if (overlays.wanderRange) drawRangeBox(ctx, npc.spawn, npc.wanderRange, npcColor(npc.index), [6, 4], 2);
   }
   ctx.globalAlpha = 1;
   drawDiagonalWalls(ctx, setup.diagonalWalls ?? [], 1);
   drawWalls(ctx, setup.walls ?? [], 1);
+  drawPillars(ctx, setup.pillars ?? [], 1);
   drawDoors(ctx, view.setup, simulation);
   drawDiagonalDoors(ctx, setup, simulation);
   drawBrushPreview(ctx, view);
@@ -149,14 +163,84 @@ export function drawSimulation(ctx: CanvasRenderingContext2D, view: SimulationVi
     if (isNpcDespawned(npc)) continue;
     if (npc.destination) {
       drawPlannedPath(ctx, simulation, npc.tile, npc.size, [npc.destination], colors.warningText, []);
+      if ((view.npcOverlays[npc.index] ?? ALL_OVERLAYS_VISIBLE).destination) drawDestinationTile(ctx, npc);
     }
     drawCombatIntent(ctx, simulation, npc);
+    drawTargetLink(ctx, simulation, npc);
   }
 
   if (view.targetTile) drawTargetMarker(ctx, view.targetTile);
   drawPlayers(ctx, view);
   for (const npc of simulation.npcs) drawNpc(ctx, simulation, npc, npc.index === view.selectedNpcIndex, view.turns);
   drawAttackEffects(ctx, simulation);
+  drawSelection(ctx, view);
+}
+
+const SELECTION_COLOR = '#38bdf8';
+
+function strokeTileBox(ctx: CanvasRenderingContext2D, tile: Tile, size = 1): void {
+  const topLeft = { x: tile.x, y: tile.y + size - 1 };
+  ctx.strokeRect(geometry.left(topLeft) + 1, geometry.top(topLeft) + 1, size * CELL_SIZE - 2, size * CELL_SIZE - 2);
+}
+
+function drawSelection(ctx: CanvasRenderingContext2D, view: SimulationView): void {
+  const { simulation } = view;
+  ctx.save();
+  ctx.strokeStyle = SELECTION_COLOR;
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([]);
+  for (const item of view.selection) {
+    switch (item.kind) {
+      case 'npc': {
+        const npc = simulation.npcs[item.index];
+        if (npc) strokeTileBox(ctx, npc.tile, npc.size);
+        break;
+      }
+      case 'spawn': {
+        const npc = simulation.npcs[item.index];
+        if (npc) strokeTileBox(ctx, npc.spawn);
+        break;
+      }
+      case 'player': {
+        const player = simulation.players[item.index];
+        if (player) strokeTileBox(ctx, player.tile);
+        break;
+      }
+      case 'obstacle':
+      case 'diagonal-wall':
+      case 'diagonal-door':
+        strokeTileBox(ctx, item.tile);
+        break;
+      case 'pillar': {
+        const [x, y] = pillarRect(item.pillar);
+        ctx.strokeRect(x - 1, y - 1, PILLAR_SIZE + 2, PILLAR_SIZE + 2);
+        break;
+      }
+      case 'wall':
+      case 'door':
+        ctx.lineWidth = 6;
+        ctx.globalAlpha = 0.7;
+        strokeEdgeSegment(ctx, item.edge);
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2.5;
+        break;
+    }
+  }
+  if (view.marquee) {
+    const { from, to } = view.marquee;
+    const west = Math.min(from.x, to.x);
+    const east = Math.max(from.x, to.x);
+    const south = Math.min(from.y, to.y);
+    const north = Math.max(from.y, to.y);
+    const x = geometry.left({ x: west, y: 0 });
+    const y = geometry.top({ x: 0, y: north });
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(x, y, (east - west + 1) * CELL_SIZE, (north - south + 1) * CELL_SIZE);
+    ctx.strokeRect(x, y, (east - west + 1) * CELL_SIZE, (north - south + 1) * CELL_SIZE);
+  }
+  ctx.restore();
 }
 
 function strokeGridLines(ctx: CanvasRenderingContext2D, viewport: WorldViewport): void {
@@ -226,6 +310,27 @@ function drawWalls(ctx: CanvasRenderingContext2D, walls: WallEdge[], alpha: numb
   }
   ctx.setLineDash([]);
   ctx.lineCap = 'butt';
+  ctx.globalAlpha = 1;
+}
+
+const PILLAR_SIZE = 6;
+
+/** Top-left pixel of the pillar's square, flush against the two tile edges that meet at its corner. */
+function pillarRect(pillar: Pillar): [number, number] {
+  const isEast = pillar.corner === 'ne' || pillar.corner === 'se';
+  const isSouth = pillar.corner === 'se' || pillar.corner === 'sw';
+  const x = geometry.left(pillar) + (isEast ? CELL_SIZE - PILLAR_SIZE : 0);
+  const y = geometry.top(pillar) + (isSouth ? CELL_SIZE - PILLAR_SIZE : 0);
+  return [x, y];
+}
+
+function drawPillars(ctx: CanvasRenderingContext2D, pillars: Pillar[], alpha: number): void {
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = WALL_COLOR;
+  for (const pillar of pillars) {
+    const [x, y] = pillarRect(pillar);
+    ctx.fillRect(x, y, PILLAR_SIZE, PILLAR_SIZE);
+  }
   ctx.globalAlpha = 1;
 }
 
@@ -433,18 +538,19 @@ function drawDoors(ctx: CanvasRenderingContext2D, setup: SimulationSetup, simula
 
 function drawBrushPreview(ctx: CanvasRenderingContext2D, view: SimulationView): void {
   const { edges, diagonals } = view.brushPreview;
+  const isHovering = edges.length === 0 && diagonals.length === 0;
+  const previewEdges = isHovering && view.hoverEdge ? [view.hoverEdge] : edges;
+  const previewDiagonals = isHovering && view.hoverDiagonal ? [view.hoverDiagonal] : diagonals;
   if (view.brushPreviewKind === 'door') {
-    const isHovering = edges.length === 0 && diagonals.length === 0;
-    const previewEdges = isHovering && view.doorHoverEdge ? [view.doorHoverEdge] : edges;
-    const previewDiagonals = isHovering && view.doorHoverDiagonal ? [view.doorHoverDiagonal] : diagonals;
     for (const edge of previewEdges) strokeDoorEdge(ctx, { ...edge, open: false, ...view.doorSwing }, false, 0.7);
     for (const diagonal of previewDiagonals) strokeDiagonalDoor(ctx, { ...diagonal, open: false, swing: view.diagonalSwing }, false, 0.7);
-    return;
+  } else if (previewEdges.length > 0 || previewDiagonals.length > 0) {
+    const low = view.brushPreviewLow;
+    drawWalls(ctx, previewEdges.map((edge) => ({ ...edge, low })), 0.55);
+    drawDiagonalWalls(ctx, previewDiagonals.map((diagonal) => ({ ...diagonal, low })), 0.55);
   }
-  if (edges.length === 0 && diagonals.length === 0) return;
-  const low = view.brushPreviewLow;
-  drawWalls(ctx, edges.map((edge) => ({ ...edge, low })), 0.55);
-  drawDiagonalWalls(ctx, diagonals.map((diagonal) => ({ ...diagonal, low })), 0.55);
+  if (view.pillarHoverPreview) drawPillars(ctx, [view.pillarHoverPreview], 0.55);
+  if (view.obstacleHoverTile) fillBlockedTile(ctx, view.obstacleHoverTile, 0.55);
 }
 
 function drawRangeBox(
@@ -668,6 +774,38 @@ function drawPlannedPath(
   }
 }
 
+function drawTargetLink(ctx: CanvasRenderingContext2D, simulation: SimulationState, npc: NpcState): void {
+  const target = simulation.players.find((player) => player.id === npc.targetPlayerId);
+  if (!target) return;
+  const [fromX, fromY] = geometry.centre(npc.tile);
+  const [toX, toY] = geometry.centre(target.tile);
+  ctx.globalAlpha = 0.7;
+  ctx.strokeStyle = npcColor(npc.index);
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([2, 5]);
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY);
+  ctx.lineTo(toX, toY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+}
+
+function drawDestinationTile(ctx: CanvasRenderingContext2D, npc: NpcState): void {
+  if (!npc.destination) return;
+  const color = npcColor(npc.index);
+  const x = geometry.left(npc.destination);
+  const y = geometry.top({ x: 0, y: npc.destination.y + npc.size - 1 });
+  const side = npc.size * CELL_SIZE;
+  ctx.globalAlpha = 0.25;
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, side, side);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + 1, y + 1, side - 2, side - 2);
+}
+
 function drawTargetMarker(ctx: CanvasRenderingContext2D, tile: Tile): void {
   const [x, y] = geometry.centre(tile);
   const radius = CELL_SIZE * 0.42;
@@ -816,4 +954,19 @@ function drawNpc(
     ctx.arc(x, y, CELL_SIZE * 0.52, 0, Math.PI * 2);
     ctx.stroke();
   }
+  if (!isExemptFromStuckDespawn(npc)) drawDespawnCountdownBadge(ctx, turns, ticksUntilStuckDespawn(simulation, npc), x, y - CELL_SIZE * 0.75);
+}
+
+function drawDespawnCountdownBadge(ctx: CanvasRenderingContext2D, turns: QuarterTurns, ticksUntilDespawn: number, x: number, y: number): void {
+  const label = String(ticksUntilDespawn);
+  ctx.font = 'bold 10px sans-serif';
+  const width = ctx.measureText(label).width + 8;
+  ctx.fillStyle = colors.dangerText;
+  ctx.beginPath();
+  ctx.roundRect(x - width / 2, y - 7, width, 14, 4);
+  ctx.fill();
+  ctx.fillStyle = colors.bg;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  fillUprightText(ctx, turns, label, x, y + 0.5);
 }

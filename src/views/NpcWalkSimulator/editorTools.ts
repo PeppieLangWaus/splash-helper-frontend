@@ -1,10 +1,10 @@
-import { DEFAULT_DIAGONAL_SWING, diagonalDoorOpenTile, doorOpenEdge } from '../../simulator/grid';
-import type { DiagonalDoor, DiagonalOrientation, DiagonalSwing, DiagonalWall, Door, DoorSwing, DoorTarget, WallEdge } from '../../simulator/grid';
+import { DEFAULT_DIAGONAL_SWING, canonicalPillar, diagonalDoorOpenTile, doorOpenEdge } from '../../simulator/grid';
+import type { DiagonalDoor, DiagonalOrientation, DiagonalSwing, DiagonalWall, Door, DoorSwing, DoorTarget, Pillar, TileCorner, WallEdge } from '../../simulator/grid';
 import { findNpcSequenceError, findSequenceError, sortByTick } from '../../simulator/actionSequence';
 import type { NpcAction, PlayerAction } from '../../simulator/actionSequence';
 import { MAX_NPCS } from '../../simulator/rules';
 import { splashAttackOn } from '../../simulator/simulation';
-import type { AttackConfig, PlayerKind, PlayerSetup, SimulationSetup } from '../../simulator/simulation';
+import type { AttackConfig, NpcSetup, PlayerKind, PlayerSetup, SimulationSetup } from '../../simulator/simulation';
 import { sameTile } from '../../simulator/tile';
 import type { Tile } from '../../simulator/tile';
 import type { PointerTarget } from './pointerTarget';
@@ -12,6 +12,7 @@ import type { PointerTarget } from './pointerTarget';
 export type EditorTool =
   | 'wall'
   | 'diagonal-wall'
+  | 'pillar'
   | 'door'
   | 'diagonal-door'
   | 'obstacle'
@@ -22,23 +23,7 @@ export type EditorTool =
   | 'splasher'
   | 'blocker'
   | 'target'
-  | 'erase'
-  | 'move-player';
-
-export const EDITOR_TOOLS: ReadonlyArray<{ tool: EditorTool; label: string; hint: string }> = [
-  { tool: 'wall', label: 'Wall', hint: 'Drag along tile edges for straight walls or across tile corners for diagonal ones. Click near an edge or in a tile centre for a single piece.' },
-  { tool: 'door', label: 'Door', hint: 'Same brush as walls, but draws doors that swing open 90 degrees one way, about the hinge end, toward the side chosen in the bar (shown by the arc while you place). Click an existing door to open or close it.' },
-  { tool: 'obstacle', label: 'Obstacle', hint: 'A full tile that blocks movement and sight.' },
-  { tool: 'npc-add', label: 'Add NPC', hint: 'Adds another NPC with its own spawn and ranges.' },
-  { tool: 'npc-spawn', label: 'NPC spawn', hint: 'Moves the selected NPC’s spawn, the centre of its ranges.' },
-  { tool: 'npc-move', label: 'Move NPC', hint: 'Click an NPC to select it, then click a tile to start it there, away from its spawn.' },
-  { tool: 'regular-player', label: 'Player', hint: 'A player that blocks the tile it stands on.' },
-  { tool: 'splasher', label: 'Splasher', hint: 'A player that splashes the selected NPC.' },
-  { tool: 'blocker', label: 'Blocker', hint: 'A player that keeps re-setting the block flag on its tile.' },
-  { tool: 'target', label: 'Target tile', hint: 'Marks a tile to measure the time to reach in a heatmap run.' },
-  { tool: 'move-player', label: 'Move player', hint: 'Click a player to select it, then click a tile to send it there.' },
-  { tool: 'erase', label: 'Erase', hint: 'Removes what is on a tile or the wall or door edge nearest the pointer.' },
-];
+  | 'erase';
 
 export interface EditorToolOptions {
   low?: boolean;
@@ -74,17 +59,17 @@ export function findNpcIndexAt(setup: SimulationSetup, tile: Tile): number | nul
   return index === -1 ? null : index;
 }
 
-function hasObstacleAt(setup: SimulationSetup, tile: Tile): boolean {
+export function hasObstacleAt(setup: SimulationSetup, tile: Tile): boolean {
   const isDiagonalWall = (setup.diagonalWalls ?? []).some((wall) => sameTile(wall, tile));
   const isDiagonalDoor = (setup.diagonalDoors ?? []).some((door) => sameTile(door, tile));
   return isDiagonalWall || isDiagonalDoor || setup.blockedTiles.some((obstacle) => sameTile(obstacle, tile));
 }
 
-function isOccupiedByEntity(setup: SimulationSetup, tile: Tile): boolean {
+export function isOccupiedByEntity(setup: SimulationSetup, tile: Tile): boolean {
   return findNpcIndexAt(setup, tile) !== null || findPlayerIdAt(setup, tile) !== null;
 }
 
-function sameEdge(a: WallEdge, b: WallEdge): boolean {
+export function sameEdge(a: WallEdge, b: WallEdge): boolean {
   return a.x === b.x && a.y === b.y && a.side === b.side;
 }
 
@@ -111,8 +96,27 @@ export function withWalls(setup: SimulationSetup, edges: WallEdge[], low = false
   return { ...setup, walls: [...walls.filter((wall) => !fresh.some((edge) => sameEdge(edge, wall))), ...fresh] };
 }
 
-function swingFields({ hingeAtEnd, swingsHigh }: DoorSwing): DoorSwing {
+export function swingFields({ hingeAtEnd, swingsHigh }: DoorSwing): DoorSwing {
   return { ...(hingeAtEnd ? { hingeAtEnd: true } : {}), ...(swingsHigh ? { swingsHigh: true } : {}) };
+}
+
+const DOOR_SWING_CYCLE: ReadonlyArray<Required<DoorSwing>> = [
+  { hingeAtEnd: false, swingsHigh: false },
+  { hingeAtEnd: false, swingsHigh: true },
+  { hingeAtEnd: true, swingsHigh: true },
+  { hingeAtEnd: true, swingsHigh: false },
+];
+
+/** Turns an edge door a quarter turn: the next of its four hinge and swing combinations. */
+export function nextDoorSwing({ hingeAtEnd = false, swingsHigh = false }: DoorSwing): Required<DoorSwing> {
+  const index = DOOR_SWING_CYCLE.findIndex((entry) => entry.hingeAtEnd === hingeAtEnd && entry.swingsHigh === swingsHigh);
+  return DOOR_SWING_CYCLE[(index + 1) % DOOR_SWING_CYCLE.length];
+}
+
+export const DIAGONAL_SWING_CYCLE: ReadonlyArray<DiagonalSwing> = ['down', 'left', 'up', 'right'];
+
+export function nextDiagonalSwing(swing: DiagonalSwing = DEFAULT_DIAGONAL_SWING): DiagonalSwing {
+  return DIAGONAL_SWING_CYCLE[(DIAGONAL_SWING_CYCLE.indexOf(swing) + 1) % DIAGONAL_SWING_CYCLE.length];
 }
 
 export function withDoors(setup: SimulationSetup, edges: WallEdge[], swing: DoorSwing = {}): SimulationSetup {
@@ -149,6 +153,27 @@ function withDiagonalWall(setup: SimulationSetup, tile: Tile, orientation: Diago
 
 export function withDiagonalWalls(setup: SimulationSetup, walls: DiagonalWall[], low = false): SimulationSetup {
   return walls.reduce((current, wall) => withDiagonalWall(current, wall, wall.orientation, low), setup);
+}
+
+/** Whether two pillars occupy the same physical corner point, however each one's tile/corner happens to be stored. */
+function samePillarCorner(a: Pillar, b: Pillar): boolean {
+  const keyA = canonicalPillar(a, a.corner);
+  const keyB = canonicalPillar(b, b.corner);
+  return keyA.x === keyB.x && keyA.y === keyB.y && keyA.corner === keyB.corner;
+}
+
+export function withPillar(setup: SimulationSetup, tile: Tile, corner: TileCorner): SimulationSetup {
+  const pillar: Pillar = { x: tile.x, y: tile.y, corner };
+  const pillars = setup.pillars ?? [];
+  if (pillars.some((existing) => samePillarCorner(existing, pillar))) return setup;
+  return { ...setup, pillars: [...pillars, pillar] };
+}
+
+export function withoutPillar(setup: SimulationSetup, tile: Tile, corner: TileCorner): SimulationSetup {
+  const pillar: Pillar = { x: tile.x, y: tile.y, corner };
+  const pillars = setup.pillars ?? [];
+  const remaining = pillars.filter((existing) => !samePillarCorner(existing, pillar));
+  return remaining.length === pillars.length ? setup : { ...setup, pillars: remaining };
 }
 
 function withDiagonalDoor(
@@ -195,6 +220,47 @@ function withoutNpcTarget(player: PlayerSetup, npcIndex: number): PlayerSetup {
     ...(remainingAttack ? { attack: remainingAttack } : {}),
     ...(remainingActions?.length ? { actions: remainingActions } : {}),
   };
+}
+
+export function withNpcTarget(setup: SimulationSetup, npcIndex: number, playerIndex: number | null): SimulationSetup {
+  const npc = setup.npcs[npcIndex];
+  if (!npc || (playerIndex !== null && !setup.players[playerIndex])) return setup;
+  const { targetPlayerId: removed, ...rest } = npc;
+  void removed;
+  const updated = playerIndex === null ? rest : { ...rest, targetPlayerId: playerIndex };
+  return { ...setup, npcs: setup.npcs.map((existing, index) => (index === npcIndex ? updated : existing)) };
+}
+
+/** Players are referenced by position, so removing one drops the targets on it and shifts the ones after it. */
+function withPlayersRemoved(npcs: NpcSetup[], remainingPlayerIndices: number[]): NpcSetup[] {
+  return npcs.map((npc) => {
+    if (npc.targetPlayerId === undefined) return npc;
+    const { targetPlayerId, ...rest } = npc;
+    const shifted = remainingPlayerIndices.indexOf(targetPlayerId);
+    return shifted === -1 ? rest : { ...rest, targetPlayerId: shifted };
+  });
+}
+
+export function withMovedPlayer(setup: SimulationSetup, playerIndex: number, tile: Tile): SimulationSetup {
+  const player = setup.players[playerIndex];
+  if (!player || sameTile(player.tile, tile) || hasObstacleAt(setup, tile) || findNpcIndexAt(setup, tile) !== null) return setup;
+  return { ...setup, players: setup.players.map((existing, index) => (index === playerIndex ? { ...existing, tile } : existing)) };
+}
+
+export function withoutPlayer(setup: SimulationSetup, playerIndex: number): SimulationSetup {
+  if (!setup.players[playerIndex]) return setup;
+  const remainingPlayerIndices = setup.players.flatMap((_, index) => (index === playerIndex ? [] : [index]));
+  return {
+    ...setup,
+    players: remainingPlayerIndices.map((index) => setup.players[index]),
+    npcs: withPlayersRemoved(setup.npcs, remainingPlayerIndices),
+  };
+}
+
+export function withPlayerAttack(setup: SimulationSetup, playerIndex: number, npcIndex: number): SimulationSetup {
+  const player = setup.players[playerIndex];
+  if (!player || player.kind === 'blocker' || !setup.npcs[npcIndex] || player.attack?.npcIndex === npcIndex) return setup;
+  return { ...setup, players: setup.players.map((existing, index) => (index === playerIndex ? { ...existing, attack: splashAttackOn(npcIndex) } : existing)) };
 }
 
 export function withoutNpc(setup: SimulationSetup, npcIndex: number): SimulationSetup {
@@ -281,7 +347,7 @@ export function withoutNpcAction(setup: SimulationSetup, npcIndex: number, actio
   return setNpcActions(setup, npcIndex, (npc.actions ?? []).filter((existing) => existing !== action));
 }
 
-function withMovedSpawn(setup: SimulationSetup, npcIndex: number, tile: Tile): SimulationSetup {
+export function withMovedSpawn(setup: SimulationSetup, npcIndex: number, tile: Tile): SimulationSetup {
   const npc = setup.npcs[npcIndex];
   if (!npc || sameTile(npc.spawn, tile) || hasObstacleAt(setup, tile)) return setup;
   const startFollowsSpawn = !npc.start || sameTile(npc.start, npc.spawn);
@@ -296,13 +362,15 @@ function withErasedTile(setup: SimulationSetup, tile: Tile): SimulationSetup {
   const blockedTiles = base.blockedTiles.filter((obstacle) => !sameTile(obstacle, tile));
   const diagonalWalls = (base.diagonalWalls ?? []).filter((wall) => !sameTile(wall, tile));
   const diagonalDoors = (base.diagonalDoors ?? []).filter((door) => !sameTile(door, tile));
-  const players = base.players.filter((player) => !sameTile(player.tile, tile));
+  const remainingPlayerIndices = base.players.flatMap((player, index) => (sameTile(player.tile, tile) ? [] : [index]));
+  const players = remainingPlayerIndices.map((index) => base.players[index]);
   const unchanged =
     blockedTiles.length === base.blockedTiles.length &&
     diagonalWalls.length === (base.diagonalWalls ?? []).length &&
     diagonalDoors.length === (base.diagonalDoors ?? []).length &&
     players.length === base.players.length;
-  return unchanged ? base : { ...base, blockedTiles, diagonalWalls, diagonalDoors, players };
+  const npcs = players.length === base.players.length ? base.npcs : withPlayersRemoved(base.npcs, remainingPlayerIndices);
+  return unchanged ? base : { ...base, blockedTiles, diagonalWalls, diagonalDoors, players, npcs };
 }
 
 export function applyEditorTool(
@@ -319,6 +387,8 @@ export function applyEditorTool(
         : withDiagonalWall(setup, tile, target.nearestDiagonal, low);
     case 'diagonal-wall':
       return withDiagonalWall(setup, tile, target.nearestDiagonal, low);
+    case 'pillar':
+      return withPillar(setup, tile, target.nearestCorner);
     case 'door':
       return target.isNearEdge ? withDoor(setup, target.nearestEdge, doorSwing) : withDiagonalDoor(setup, tile, target.nearestDiagonal, diagonalSwing);
     case 'diagonal-door':
@@ -352,9 +422,12 @@ export function applyEditorTool(
       if (target.isNearEdge && doors.some((door) => sameEdge(door, edge))) {
         return { ...setup, doors: doors.filter((door) => !sameEdge(door, edge)) };
       }
+      if (target.isNearCorner) {
+        const erased = withoutPillar(setup, tile, target.nearestCorner);
+        if (erased !== setup) return erased;
+      }
       return withErasedTile(setup, tile);
     }
-    case 'move-player':
     case 'target':
       return setup;
   }

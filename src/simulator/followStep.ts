@@ -1,4 +1,4 @@
-import { isEdgeBlocked, isWalkableTerrain } from './grid';
+import { isDiagonalEdgeBlocked, isEdgeBlocked, isWalkableTerrain } from './grid';
 import type { TileGrid } from './grid';
 import { enteredTiles, isWithinBounds } from './tile';
 import type { Tile, TileBounds } from './tile';
@@ -8,11 +8,13 @@ const MAX_PREDICTED_STEPS = 256;
 export interface MoveOptions {
   bounds?: TileBounds;
   opensDoors?: boolean;
+  isOccupied?: (to: Tile) => boolean;
 }
 
 export type FollowStep =
   | { kind: 'arrived' }
   | { kind: 'stuck' }
+  | { kind: 'blocked'; wanted: Tile }
   | { kind: 'step'; to: Tile };
 
 function canMoveOrthogonally(
@@ -41,6 +43,7 @@ export function canStepThroughTerrain(
   options: MoveOptions = {},
 ): boolean {
   if (dx === 0 || dy === 0) return canMoveOrthogonally(grid, from, size, dx, dy, options);
+  if (size === 1 && isDiagonalEdgeBlocked(grid, from, { x: from.x + dx, y: from.y + dy })) return false;
 
   const diagonalOptions = { bounds: options.bounds };
   const viaHorizontalFirst =
@@ -55,7 +58,9 @@ export function canStepThroughTerrain(
 /**
  * One step of the "dumb" pathfinder shared by NPC wandering and player follow-mode:
  * diagonal first, then horizontal, then vertical (only while the target is more than
- * one tile away). Ported from the movement order of RuneLite's
+ * one tile away). A step onto an occupied tile is skipped like a wall, falling through to
+ * the next attempt; when only occupied tiles remain the result is `blocked`, not `stuck`,
+ * because the path is still valid once they move. Ported from the movement order of RuneLite's
  * `WorldArea.calculateNextTravellingPoint` (BSD 2-Clause, Copyright (c) 2018 Woox).
  */
 export function nextFollowStep(
@@ -75,12 +80,17 @@ export function nextFollowStep(
   if (dx !== 0) attempts.push([stepX, 0]);
   if (dy !== 0 && Math.max(Math.abs(dx), Math.abs(dy)) > 1) attempts.push([0, stepY]);
 
+  let firstOccupied: Tile | null = null;
   for (const [attemptX, attemptY] of attempts) {
-    if (canStepThroughTerrain(grid, from, size, attemptX, attemptY, options)) {
-      return { kind: 'step', to: { x: from.x + attemptX, y: from.y + attemptY } };
+    if (!canStepThroughTerrain(grid, from, size, attemptX, attemptY, options)) continue;
+    const to = { x: from.x + attemptX, y: from.y + attemptY };
+    if (options.isOccupied?.(to)) {
+      firstOccupied ??= to;
+      continue;
     }
+    return { kind: 'step', to };
   }
-  return { kind: 'stuck' };
+  return firstOccupied ? { kind: 'blocked', wanted: firstOccupied } : { kind: 'stuck' };
 }
 
 export function predictPath(grid: TileGrid, from: Tile, size: number, waypoints: Tile[], options: MoveOptions = {}): Tile[] {
@@ -89,7 +99,7 @@ export function predictPath(grid: TileGrid, from: Tile, size: number, waypoints:
   for (const waypoint of waypoints) {
     for (let steps = 0; steps < MAX_PREDICTED_STEPS; steps++) {
       const step = nextFollowStep(grid, current, size, waypoint, options);
-      if (step.kind === 'stuck') return path;
+      if (step.kind === 'stuck' || step.kind === 'blocked') return path;
       if (step.kind === 'arrived') break;
       path.push(step.to);
       current = step.to;

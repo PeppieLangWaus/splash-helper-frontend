@@ -23,11 +23,21 @@ interface Props {
   frame: number;
   camera: Camera | null;
   onCameraChange: (camera: Camera | null) => void;
-  onPointerTarget: (target: PointerTarget, isDragContinuation: boolean, isEraseModifier: boolean) => void;
+  onPointerTarget: (target: PointerTarget, isDragContinuation: boolean, modifiers: PointerModifiers) => void;
+  onPointerRelease: () => void;
   onHoverTarget: (target: PointerTarget | null) => void;
   isBrushTool: boolean;
   onBrushPreview: (line: BrushLine) => void;
   onBrushCommit: (line: BrushLine) => void;
+}
+
+export interface PointerModifiers {
+  ctrl: boolean;
+  shift: boolean;
+}
+
+function modifiersOf(event: PointerEvent<HTMLCanvasElement>): PointerModifiers {
+  return { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey };
 }
 
 interface BrushDrag {
@@ -42,10 +52,6 @@ interface PanDrag {
   startPanY: number;
 }
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName);
-}
-
 export default function SimulatorCanvas({
   view,
   top,
@@ -53,6 +59,7 @@ export default function SimulatorCanvas({
   camera: cameraOverride,
   onCameraChange,
   onPointerTarget,
+  onPointerRelease,
   onHoverTarget,
   isBrushTool,
   onBrushPreview,
@@ -64,7 +71,6 @@ export default function SimulatorCanvas({
   const panDragRef = useRef<PanDrag | null>(null);
   const brushDragRef = useRef<BrushDrag | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [isSpaceHeld, setIsSpaceHeld] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
 
   const turns = turnsForTop(top);
@@ -122,20 +128,6 @@ export default function SimulatorCanvas({
   }, []);
 
   useEffect(() => {
-    function handleKey(event: KeyboardEvent) {
-      if (event.code !== 'Space' || isTypingTarget(event.target)) return;
-      setIsSpaceHeld(event.type === 'keydown');
-      if (event.type === 'keydown') event.preventDefault();
-    }
-    window.addEventListener('keydown', handleKey);
-    window.addEventListener('keyup', handleKey);
-    return () => {
-      window.removeEventListener('keydown', handleKey);
-      window.removeEventListener('keyup', handleKey);
-    };
-  }, []);
-
-  useEffect(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext('2d');
     if (!canvas || !context) return;
@@ -176,8 +168,7 @@ export default function SimulatorCanvas({
 
   function handlePointerDown(event: PointerEvent<HTMLCanvasElement>) {
     event.currentTarget.setPointerCapture(event.pointerId);
-    const wantsPan =
-      event.button === MIDDLE_BUTTON || event.button === RIGHT_BUTTON || (event.button === LEFT_BUTTON && isSpaceHeld);
+    const wantsPan = event.button === MIDDLE_BUTTON || event.button === RIGHT_BUTTON;
     if (wantsPan) {
       panDragRef.current = {
         startX: event.clientX,
@@ -190,15 +181,15 @@ export default function SimulatorCanvas({
     }
     if (event.button !== LEFT_BUTTON) return;
     if (cameraOverride === null && size.width > 0) onCameraChange(camera);
-    const isEraseModifier = event.ctrlKey || event.metaKey;
+    const modifiers = modifiersOf(event);
     const target = targetUnderPointer(event);
-    if (isBrushTool && !isEraseModifier) {
+    if (isBrushTool && !modifiers.ctrl) {
       const world = worldPoint(event);
       brushDragRef.current = { start: vertexFromWorldPoint(world.x, world.y), downTarget: target };
       return;
     }
     isPaintingRef.current = true;
-    onPointerTarget(target, false, isEraseModifier);
+    onPointerTarget(target, false, modifiers);
   }
 
   function handlePointerMove(event: PointerEvent<HTMLCanvasElement>) {
@@ -218,14 +209,14 @@ export default function SimulatorCanvas({
       return;
     }
     if (!isPaintingRef.current) return;
-    onPointerTarget(targetUnderPointer(event), true, event.ctrlKey || event.metaKey);
+    onPointerTarget(targetUnderPointer(event), true, modifiersOf(event));
   }
 
   function handlePointerUp(event: PointerEvent<HTMLCanvasElement>) {
     const brushDrag = brushDragRef.current;
     if (brushDrag) {
       const line = brushLineToPointer(brushDrag, event);
-      if (isEmptyBrushLine(line)) onPointerTarget(brushDrag.downTarget, false, false);
+      if (isEmptyBrushLine(line)) onPointerTarget(brushDrag.downTarget, false, modifiersOf(event));
       else onBrushCommit(line);
       onBrushPreview(EMPTY_BRUSH_LINE);
     }
@@ -233,13 +224,14 @@ export default function SimulatorCanvas({
   }
 
   function stopDragging() {
+    if (isPaintingRef.current) onPointerRelease();
     isPaintingRef.current = false;
     brushDragRef.current = null;
     panDragRef.current = null;
     setIsPanning(false);
   }
 
-  const cursor = isPanning ? 'grabbing' : isSpaceHeld ? 'grab' : 'crosshair';
+  const cursor = isPanning ? 'grabbing' : 'crosshair';
 
   return (
     <div ref={containerRef} style={{ position: 'absolute', inset: 0 }}>

@@ -39,7 +39,7 @@ export function describeEvent(event: TickEvent): string {
     case 'npc-moved':
       return `NPC ${event.npcIndex} moves ${formatTile(event.from)} → ${formatTile(event.to)}`;
     case 'npc-blocked':
-      return `NPC ${event.npcIndex} blocked at ${formatTile(event.at)} wanting ${formatTile(event.wanted)} (${event.blockedTicks} ticks)`;
+      return `NPC ${event.npcIndex} blocked at ${formatTile(event.at)} wanting ${formatTile(event.wanted)} (despawns in ${event.ticksUntilDespawn} ticks)`;
     case 'npc-arrived':
       return `NPC ${event.npcIndex} arrived at ${formatTile(event.at)}`;
     case 'npc-path-abandoned':

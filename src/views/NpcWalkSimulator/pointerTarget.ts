@@ -1,14 +1,17 @@
-import type { DiagonalOrientation, WallEdge } from '../../simulator/grid';
+import type { DiagonalOrientation, TileCorner, WallEdge } from '../../simulator/grid';
 import type { Tile } from '../../simulator/tile';
 import { CELL_SIZE } from './drawSimulation';
 
 const NEAR_EDGE_FRACTION = 0.28;
+const NEAR_CORNER_FRACTION = 0.4;
 
 export interface PointerTarget {
   tile: Tile;
   nearestEdge: WallEdge;
   isNearEdge: boolean;
   nearestDiagonal: DiagonalOrientation;
+  nearestCorner: TileCorner;
+  isNearCorner: boolean;
 }
 
 type TileSide = 'west' | 'east' | 'south' | 'north';
@@ -44,10 +47,22 @@ export function pointerTargetFromWorldPoint(x: number, y: number): PointerTarget
   const nearestDiagonal: DiagonalOrientation =
     Math.abs(fromSouth - fromWest) <= Math.abs(fromSouth + fromWest - 1) ? 'slash' : 'backslash';
 
+  const corners: Array<[TileCorner, number, number]> = [
+    ['sw', 0, 0],
+    ['nw', 0, 1],
+    ['se', 1, 0],
+    ['ne', 1, 1],
+  ];
+  const [nearestCorner, nearestCornerDistance] = corners
+    .map(([corner, cx, cy]): [TileCorner, number] => [corner, Math.hypot(fromWest - cx, fromSouth - cy)])
+    .reduce((best, candidate) => (candidate[1] < best[1] ? candidate : best));
+
   return {
     tile,
     nearestEdge: edgeOnSide(tile, nearestSide),
     isNearEdge: nearestDistance < NEAR_EDGE_FRACTION,
     nearestDiagonal,
+    nearestCorner,
+    isNearCorner: nearestCornerDistance < NEAR_CORNER_FRACTION,
   };
 }

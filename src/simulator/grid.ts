@@ -34,6 +34,35 @@ export interface DiagonalDoor extends DiagonalWall {
   swing?: DiagonalSwing;
 }
 
+/** The two corners a physical corner point can canonicalize onto; `se`/`sw` of some tile canonicalize onto these via {@link canonicalPillar}. */
+export type PillarCorner = 'ne' | 'nw';
+
+export type TileCorner = PillarCorner | 'se' | 'sw';
+
+/** A pillar as placed by the user: it keeps the exact tile and corner it was clicked on, so it renders where clicked. */
+export interface Pillar extends Tile {
+  corner: TileCorner;
+}
+
+/** The corner point a pillar occupies, as a canonical `ne`/`nw` key — used to detect two pillars sharing one physical corner. */
+export interface PillarKey extends Tile {
+  corner: PillarCorner;
+}
+
+/** `se`/`sw` of a tile are the same corner point as `nw`/`ne` of a neighbour, so they canonicalize onto it. */
+export function canonicalPillar(tile: Tile, corner: TileCorner): PillarKey {
+  switch (corner) {
+    case 'ne':
+      return { x: tile.x, y: tile.y, corner: 'ne' };
+    case 'nw':
+      return { x: tile.x, y: tile.y, corner: 'nw' };
+    case 'se':
+      return { x: tile.x + 1, y: tile.y - 1, corner: 'nw' };
+    case 'sw':
+      return { x: tile.x - 1, y: tile.y - 1, corner: 'ne' };
+  }
+}
+
 export interface TileGrid {
   blockedTiles: Set<number>;
   lowBlockedTiles: Set<number>;
@@ -52,6 +81,8 @@ export interface TileGrid {
   diagonalDoorOrientations: Map<number, DiagonalOrientation>;
   openDiagonalDoorBlocks: Map<number, number>;
   entityFlags: Set<number>;
+  pillarsNE: Set<number>;
+  pillarsNW: Set<number>;
 }
 
 const COORDINATE_OFFSET = 1 << 15;
@@ -74,10 +105,14 @@ export function createGrid(
   doors: Door[] = [],
   diagonalDoors: DiagonalDoor[] = [],
   lowBlockedTiles: Tile[] = [],
+  pillars: Pillar[] = [],
 ): TileGrid {
+  const canonicalPillars = pillars.map((pillar) => canonicalPillar(pillar, pillar.corner));
   const grid: TileGrid = {
     blockedTiles: new Set(blockedTiles.map(tileKey)),
     lowBlockedTiles: new Set(lowBlockedTiles.map(tileKey)),
+    pillarsNE: new Set(canonicalPillars.filter((pillar) => pillar.corner === 'ne').map(tileKey)),
+    pillarsNW: new Set(canonicalPillars.filter((pillar) => pillar.corner === 'nw').map(tileKey)),
     wallsEast: new Set(),
     wallsNorth: new Set(),
     barriersEast: new Set(),
@@ -219,6 +254,19 @@ export function isEdgeBlocked(grid: TileGrid, from: Tile, to: Tile, opensDoors =
   if ((isEast ? grid.openDoorWallsEast : grid.openDoorWallsNorth).has(key)) return true;
   const isClosedDoor = (isEast ? grid.doorsEast : grid.doorsNorth).get(key) === false;
   return isClosedDoor && !opensDoors;
+}
+
+/** The owner tile and corner that a diagonal step between two tiles passes through (`to` one step NE/NW/SE/SW of `from`). */
+function diagonalCornerBetween(from: Tile, to: Tile): { corner: PillarCorner; key: number } {
+  if (to.x === from.x + 1 && to.y === from.y + 1) return { corner: 'ne', key: tileKey(from) };
+  if (to.x === from.x - 1 && to.y === from.y + 1) return { corner: 'nw', key: tileKey(from) };
+  if (to.x === from.x + 1 && to.y === from.y - 1) return { corner: 'nw', key: tileKey(to) };
+  return { corner: 'ne', key: tileKey(to) };
+}
+
+export function isDiagonalEdgeBlocked(grid: TileGrid, from: Tile, to: Tile): boolean {
+  const { corner, key } = diagonalCornerBetween(from, to);
+  return (corner === 'ne' ? grid.pillarsNE : grid.pillarsNW).has(key);
 }
 
 export function isEdgeBlockingSight(grid: TileGrid, from: Tile, to: Tile): boolean {

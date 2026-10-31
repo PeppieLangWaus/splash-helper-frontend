@@ -137,6 +137,18 @@ describe('sequenced NPC actions', () => {
     expect(state.npcs[0].tile).toEqual({ x: 2, y: 2 });
   });
 
+  it('keeps walking to the ordered tile instead of re-rolling a wander destination', () => {
+    const setup: SimulationSetup = {
+      blockedTiles: [],
+      npcs: [{ spawn: { x: 0, y: 0 }, wanderRange: 5, actions: [{ tick: 1, type: 'walk', to: { x: 0, y: 5 } }] }],
+      players: [],
+      rules: { moveChancePerTick: 1, rollWhileMoving: true, shufflePids: false },
+    };
+    const { state, events } = run(setup, 5);
+    expect(state.npcs[0].tile).toEqual({ x: 0, y: 5 });
+    expect(events.filter((event) => event.type === 'wander-started')).toHaveLength(0);
+  });
+
   it('ignores the order while the NPC is in combat', () => {
     const attacker: PlayerSetup = { tile: { x: 0, y: 5 }, attack: { npcIndex: 0, range: 10, intervalTicks: 5 } };
     const { events } = run(npcSetup([{ tick: 3, type: 'walk', to: { x: 6, y: 0 } }], [attacker]), 4);

@@ -26,5 +26,6 @@ export function focusTileBounds(setup: SimulationSetup): TileBounds {
   for (const tile of setup.blockedTiles) bounds = include(bounds, tile.x, tile.x, tile.y, tile.y);
   for (const tile of [...(setup.diagonalWalls ?? []), ...(setup.diagonalDoors ?? [])]) bounds = include(bounds, tile.x, tile.x, tile.y, tile.y);
   for (const wall of [...(setup.walls ?? []), ...(setup.doors ?? [])]) bounds = include(bounds, wall.x, wall.x + 1, wall.y, wall.y + 1);
+  for (const pillar of setup.pillars ?? []) bounds = include(bounds, pillar.x, pillar.x, pillar.y, pillar.y);
   return bounds ?? { minX: -DEFAULT_FOCUS_HALF_SIZE, maxX: DEFAULT_FOCUS_HALF_SIZE, minY: -DEFAULT_FOCUS_HALF_SIZE, maxY: DEFAULT_FOCUS_HALF_SIZE };
 }

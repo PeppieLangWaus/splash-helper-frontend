@@ -25,6 +25,12 @@ const setup: SimulationSetup = {
     { x: 8, y: 8, orientation: 'backslash', open: false },
     { x: -9, y: 1, orientation: 'slash', open: true },
   ],
+  pillars: [
+    { x: 3, y: -5, corner: 'ne' },
+    { x: -4, y: 6, corner: 'nw' },
+    { x: 1, y: 1, corner: 'se' },
+    { x: -1, y: -1, corner: 'sw' },
+  ],
   npcs: [
     { spawn: { x: 2, y: -2 }, start: { x: 4, y: -3 }, wanderRange: 4, maxRange: 6, aggressionRange: 7, respawnDelayTicks: 80 },
     { spawn: { x: -20, y: 9 }, start: { x: -20, y: 9 }, wanderRange: 2, maxRange: 4, aggressionRange: 5, respawnDelayTicks: 60 },
@@ -54,6 +60,7 @@ describe('share links', () => {
     expect(sortedRowMajor(decoded!.setup.diagonalWalls!)).toEqual(sortedRowMajor(setup.diagonalWalls!));
     expect(sortedRowMajor(decoded!.setup.doors!)).toEqual(sortedRowMajor(setup.doors!));
     expect(sortedRowMajor(decoded!.setup.diagonalDoors!)).toEqual(sortedRowMajor(setup.diagonalDoors!));
+    expect(sortedRowMajor(decoded!.setup.pillars!)).toEqual(sortedRowMajor(setup.pillars!));
     expect(decoded!.setup.npcs).toEqual(setup.npcs);
     expect(decoded!.setup.rules).toEqual(setup.rules);
     expect(decoded!.setup.players).toEqual(setup.players);
@@ -170,13 +177,16 @@ describe('decoding bad links', () => {
     expect(decoded!.setup.diagonalWalls).toEqual([]);
     expect(decoded!.setup.doors).toEqual([]);
     expect(decoded!.setup.diagonalDoors).toEqual([]);
+    expect(decoded!.setup.pillars).toEqual([]);
   });
 
-  it('rejects malformed diagonal walls and doors', () => {
+  it('rejects malformed diagonal walls, doors and pillars', () => {
     expect(decodeSharedState(encode({ ...valid, d: [[0, 0, 4]] }))).toBeNull();
     expect(decodeSharedState(encode({ ...valid, d: 'x' }))).toBeNull();
     expect(decodeSharedState(encode({ ...valid, g: [[0, 0, 0]] }))).toBeNull();
     expect(decodeSharedState(encode({ ...valid, g: [[0, 0, 0, 5]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, i: [[0, 0, 4]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, i: 'x' }))).toBeNull();
     expect(decodeSharedState(encode({ ...valid, g: [[99999, 0, 0, 1]] }))).toBeNull();
     expect(decodeSharedState(encode({ ...valid, j: [[0, 0, 0]] }))).toBeNull();
     expect(decodeSharedState(encode({ ...valid, j: [[0, 0, 3, 1]] }))).toBeNull();
@@ -267,6 +277,40 @@ describe('decoding bad links', () => {
       ...setup,
       players: [setup.players[0], { ...setup.players[1], swampbark: true }, setup.players[2]],
     };
+    expect(decodeSharedState(encodeSharedState({ setup: invalid, seed: 5, targetTile: null }))).toBeNull();
+  });
+
+  it('round-trips which player each NPC targets', () => {
+    const targeted: SimulationSetup = {
+      ...setup,
+      npcs: [{ ...setup.npcs[0], targetPlayerId: 2 }, { ...setup.npcs[1], targetPlayerId: 0 }],
+    };
+    expect(decodeSharedState(encodeSharedState({ setup: targeted, seed: 5, targetTile: null }))!.setup.npcs).toEqual(targeted.npcs);
+
+    const onlySecond: SimulationSetup = { ...setup, npcs: [setup.npcs[0], { ...setup.npcs[1], targetPlayerId: 1 }] };
+    expect(decodeSharedState(encodeSharedState({ setup: onlySecond, seed: 5, targetTile: null }))!.setup.npcs).toEqual(onlySecond.npcs);
+  });
+
+  it('keeps a target when the link also has sequences, swampbark and door swings', () => {
+    const busy: SimulationSetup = {
+      ...setup,
+      npcs: [{ ...setup.npcs[0], targetPlayerId: 1 }, setup.npcs[1]],
+      players: [{ ...setup.players[0], actions: [{ tick: 3, type: 'walk', to: { x: 1, y: 2 } }] }, setup.players[1], { ...setup.players[2], swampbark: true }],
+    };
+    const decoded = decodeSharedState(encodeSharedState({ setup: busy, seed: 5, targetTile: null }));
+    expect(decoded!.setup.npcs).toEqual(busy.npcs);
+    expect(decoded!.setup.players).toEqual(busy.players);
+  });
+
+  it('leaves links without targets byte-for-byte as before', () => {
+    const plain = encodeSharedState({ setup, seed: 5, targetTile: null });
+    const noTargets = encodeSharedState({ setup: { ...setup, npcs: setup.npcs.map((npc) => ({ ...npc })) }, seed: 5, targetTile: null });
+    expect(noTargets).toBe(plain);
+    expect(decodeSharedState(plain)!.setup.npcs.every((npc) => npc.targetPlayerId === undefined)).toBe(true);
+  });
+
+  it('rejects a target player that does not exist', () => {
+    const invalid: SimulationSetup = { ...setup, npcs: [{ ...setup.npcs[0], targetPlayerId: 3 }, setup.npcs[1]] };
     expect(decodeSharedState(encodeSharedState({ setup: invalid, seed: 5, targetTile: null }))).toBeNull();
   });
 

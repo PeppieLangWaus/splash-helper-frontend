@@ -1,7 +1,7 @@
 import { MAX_ACTION_TICK, MAX_ACTIONS_PER_PLAYER, findNpcSequenceError, findSequenceError } from '../../simulator/actionSequence';
 import type { NpcAction, PlayerAction } from '../../simulator/actionSequence';
 import { DEFAULT_DIAGONAL_SWING } from '../../simulator/grid';
-import type { DiagonalDoor, DiagonalSwing, DiagonalWall, Door, DoorRef, WallEdge } from '../../simulator/grid';
+import type { DiagonalDoor, DiagonalSwing, DiagonalWall, Door, DoorRef, Pillar, TileCorner, WallEdge } from '../../simulator/grid';
 import {
   DEFAULT_WALK_RULES,
   KNIGHT_RESPAWN_TICKS,
@@ -15,6 +15,7 @@ import type { NpcSetup, PlayerSetup, SimulationSetup } from '../../simulator/sim
 import type { Tile } from '../../simulator/tile';
 
 export const SHARE_QUERY_PARAM = 's';
+export const SCENE_QUERY_PARAM = 'scene';
 export const MAX_RECOMMENDED_SHARE_LENGTH = 6000;
 
 const FORMAT_VERSION = 1;
@@ -39,6 +40,8 @@ type DiagonalTuple = [number, number, number];
 type DoorTuple = [number, number, 0 | 1, 0 | 1];
 type DoorSwingTuple = [x: number, y: number, side: 0 | 1, flags: 1 | 2 | 3];
 type DiagonalSwingTuple = [x: number, y: number, orientation: 0 | 1, code: 1 | 2 | 3];
+type NpcTargetTuple = [npcIndex: number, playerIndex: number];
+type PillarTuple = [x: number, y: number, corner: 0 | 1 | 2 | 3];
 type ActionTuple =
   | [playerIndex: number, tick: number, kind: 0 | 3 | 4 | 5 | 6, npcIndex: number]
   | [playerIndex: number, tick: number, kind: 1 | 2, x: number, y: number]
@@ -58,12 +61,15 @@ interface Payload {
   m?: number[];
   h?: DoorSwingTuple[];
   k?: DiagonalSwingTuple[];
+  q?: NpcTargetTuple[];
+  i?: PillarTuple[];
   r: Partial<WalkRules>;
   t: TileTuple | null;
   s: number;
 }
 
 const DIAGONAL_SWING_ORDER: readonly DiagonalSwing[] = ['down', 'up', 'left', 'right'];
+const PILLAR_CORNER_ORDER: readonly TileCorner[] = ['ne', 'nw', 'se', 'sw'];
 const BINDING_SPELL_ORDER: readonly BindingSpell[] = ['bind', 'snare', 'entangle'];
 const FIRST_BINDING_KIND = 4;
 
@@ -261,13 +267,44 @@ function writeBinaryPayload(payload: Payload): number[] {
     writer.signed(payload.t[1]);
   }
   writer.unsigned(payload.s);
-  const sectionSizes = [payload.a?.length, payload.m?.length, payload.h?.length, payload.k?.length];
+  const sectionSizes = [payload.a?.length, payload.m?.length, payload.h?.length, payload.k?.length, payload.q?.length, payload.i?.length];
   const lastUsedSection = sectionSizes.reduce((last: number, size, index) => (size ? index : last), -1);
   if (lastUsedSection >= 0) writeActions(writer, payload.a ?? []);
   if (lastUsedSection >= 1) writeSwampbarkPlayers(writer, payload.m ?? []);
   if (lastUsedSection >= 2) writeDoorSwings(writer, payload.h ?? []);
   if (lastUsedSection >= 3) writeDiagonalSwings(writer, payload.k ?? []);
+  if (lastUsedSection >= 4) writeNpcTargets(writer, payload.q ?? []);
+  if (lastUsedSection >= 5) writePillars(writer, payload.i ?? []);
   return writer.bytes;
+}
+
+function writePillars(writer: ByteWriter, pillars: PillarTuple[]) {
+  writer.unsigned(pillars.length);
+  for (const [x, y, corner] of pillars) {
+    writer.signed(x);
+    writer.signed(y);
+    writer.unsigned(corner);
+  }
+}
+
+function readPillars(reader: ByteReader): unknown[][] {
+  const count = reader.unsigned();
+  if (count > MAX_ITEMS) throw new RangeError('Too many pillars in share link');
+  return Array.from({ length: count }, () => [reader.signed(), reader.signed(), reader.unsigned()]);
+}
+
+function writeNpcTargets(writer: ByteWriter, targets: NpcTargetTuple[]) {
+  writer.unsigned(targets.length);
+  for (const [npcIndex, playerIndex] of targets) {
+    writer.unsigned(npcIndex);
+    writer.unsigned(playerIndex);
+  }
+}
+
+function readNpcTargets(reader: ByteReader): unknown[][] {
+  const count = reader.unsigned();
+  if (count > MAX_ITEMS) throw new RangeError('Too many NPC targets in share link');
+  return Array.from({ length: count }, () => [reader.unsigned(), reader.unsigned()]);
 }
 
 function writeSwampbarkPlayers(writer: ByteWriter, playerIndices: number[]) {
@@ -379,8 +416,10 @@ function readBinaryPayload(bytes: Uint8Array): Record<string, unknown> {
   const m = reader.isAtEnd ? undefined : readSwampbarkPlayers(reader);
   const h = reader.isAtEnd ? undefined : readDoorSwings(reader);
   const k = reader.isAtEnd ? undefined : readDoorSwings(reader);
+  const q = reader.isAtEnd ? undefined : readNpcTargets(reader);
+  const i = reader.isAtEnd ? undefined : readPillars(reader);
   if (!reader.isAtEnd) throw new RangeError('Unexpected data after share link');
-  return { v: FORMAT_VERSION, n, o, w, d, g, j, p, a, m, h, k, r, t, s };
+  return { v: FORMAT_VERSION, n, o, w, d, g, j, p, a, m, h, k, q, i, r, t, s };
 }
 
 export function encodeSharedState({ setup, seed, targetTile }: SharedState): string {
@@ -441,6 +480,8 @@ export function encodeSharedState({ setup, seed, targetTile }: SharedState): str
       return code === 0 ? [] : [[door.x, door.y, door.orientation === 'slash' ? 0 : 1, code as 1 | 2 | 3]];
     }),
     m: setup.players.flatMap((player, index) => (player.swampbark ? [index] : [])),
+    q: setup.npcs.flatMap((npc, index): NpcTargetTuple[] => (npc.targetPlayerId === undefined ? [] : [[index, npc.targetPlayerId]])),
+    i: (setup.pillars ?? []).map((pillar): PillarTuple => [pillar.x, pillar.y, PILLAR_CORNER_ORDER.indexOf(pillar.corner) as 0 | 1 | 2 | 3]),
     r: rulesOverrides(rules),
     t: targetTile ? [targetTile.x, targetTile.y] : null,
     s: seed >>> 0,
@@ -496,6 +537,17 @@ function parseDiagonalWalls(value: unknown): DiagonalWall[] | null {
     });
   }
   return walls;
+}
+
+function parsePillars(value: unknown): Pillar[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const pillars: Pillar[] = [];
+  for (const item of value) {
+    if (!isTuple(item, 3) || !isCoordinate(item[0]) || !isCoordinate(item[1]) || !isIntegerInRange(item[2], 0, 3)) return null;
+    pillars.push({ x: item[0], y: item[1], corner: PILLAR_CORNER_ORDER[item[2]] });
+  }
+  return pillars;
 }
 
 function parseDoors(value: unknown): Door[] | null {
@@ -650,6 +702,19 @@ function parseSwampbark(value: unknown, players: PlayerSetup[]): PlayerSetup[] |
   return players.map((player, index) => (wearers.has(index) ? { ...player, swampbark: true } : player));
 }
 
+function parseNpcTargets(value: unknown, npcs: NpcSetup[], players: PlayerSetup[]): NpcSetup[] | null {
+  if (value === undefined) return npcs;
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  const targets = new Map<number, number>();
+  for (const pair of value) {
+    if (!isTuple(pair, 2)) return null;
+    const [npcIndex, playerIndex] = pair;
+    if (!isIntegerInRange(npcIndex, 0, npcs.length - 1) || !isIntegerInRange(playerIndex, 0, players.length - 1)) return null;
+    targets.set(npcIndex, playerIndex);
+  }
+  return npcs.map((npc, index) => (targets.has(index) ? { ...npc, targetPlayerId: targets.get(index) } : npc));
+}
+
 function parseRules(value: unknown): WalkRules | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const rules: WalkRules = { ...DEFAULT_WALK_RULES };
@@ -680,7 +745,7 @@ export function decodeSharedState(encoded: string): SharedState | null {
     return null;
   }
   if (typeof payload !== 'object' || payload === null) return null;
-  const { v, n, o, w, d, g, j, p, a, m, h, k, r, t, s } = payload as Record<string, unknown>;
+  const { v, n, o, w, d, g, j, p, a, m, h, k, q, i, r, t, s } = payload as Record<string, unknown>;
   if (v !== FORMAT_VERSION || !isIntegerInRange(s, 0, MAX_SEED)) return null;
 
   const npcs = parseNpcs(n);
@@ -694,8 +759,10 @@ export function decodeSharedState(encoded: string): SharedState | null {
   const parsedPlayers = parsePlayers(p);
   const dressedPlayers = parsedPlayers && parseSwampbark(m, parsedPlayers);
   const sequenced = npcs && dressedPlayers && parseActions(a, dressedPlayers, npcs);
+  const targetedNpcs = sequenced && parseNpcTargets(q, sequenced.npcs, sequenced.players);
+  const pillars = parsePillars(i);
   const rules = parseRules(r ?? {});
-  if (!sequenced || !blockedTiles || !walls || !diagonalWalls || !doors || !diagonalDoors || !rules) return null;
+  if (!sequenced || !targetedNpcs || !blockedTiles || !walls || !diagonalWalls || !doors || !diagonalDoors || !pillars || !rules) return null;
 
   let targetTile: Tile | null = null;
   if (t !== null && t !== undefined) {
@@ -705,7 +772,7 @@ export function decodeSharedState(encoded: string): SharedState | null {
   }
 
   return {
-    setup: { blockedTiles, walls, doors, diagonalWalls, diagonalDoors, npcs: sequenced.npcs, players: sequenced.players, rules },
+    setup: { blockedTiles, walls, doors, diagonalWalls, diagonalDoors, pillars, npcs: targetedNpcs, players: sequenced.players, rules },
     seed: s,
     targetTile,
   };
@@ -716,6 +783,14 @@ export function readSharedStateFromLocation(): SharedState | null {
   return encoded ? decodeSharedState(encoded) : null;
 }
 
-export function shareUrlFor(encoded: string): string {
-  return `${window.location.origin}${window.location.pathname}?${SHARE_QUERY_PARAM}=${encoded}`;
+export function readSceneIdFromLocation(): string | null {
+  return new URLSearchParams(window.location.search).get(SCENE_QUERY_PARAM);
+}
+
+export function removeShareFromLocation(): void {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has(SHARE_QUERY_PARAM) && !url.searchParams.has(SCENE_QUERY_PARAM)) return;
+  url.searchParams.delete(SHARE_QUERY_PARAM);
+  url.searchParams.delete(SCENE_QUERY_PARAM);
+  window.history.replaceState(window.history.state, '', url);
 }

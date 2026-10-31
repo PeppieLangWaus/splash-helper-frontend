@@ -10,6 +10,17 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-10-31
+### Changed
+- The NPC walk simulator no longer puts the scene in the address bar. The Share panel creates a short link on demand: the scene is stored by the backend (`POST /simulator-scenes`) and shortened through the URL shortener, so scene size is no longer limited by URL length. Opening a `?scene=` link loads it from the backend; old `?s=` links still work.
+- NPC walk simulator: the bottom bar is split into Scene tools, Time controls and a Tool settings panel (bottom-left, under the compass). Scene tools are Selection (Select, Move), Wall (Full wall, Low wall, Door), Obstacle (Obstacle, Pillar), NPC (Add / Move NPC, Add / Move Spawn, Target, Path) and Player (Player, Splasher, Blocker, Target, Path); hovering a tool lists its variants. Ctrl + 1 to 5 pick a tool, Tab / Shift + Tab cycle its options and R rotates doors. Scene tools are labelled with their names and Ctrl + number. Time controls are a tick counter, round icon buttons (Material Symbols) labelled with their keys (Left / Right arrows step, Space plays, pauses or resumes, Ctrl + Space resets) and a speed slider with a vertical thumb and 1x, 2x, 5x, 10x and 25x steps. Tool settings only appears for tools that have settings, with help text behind small ? icons.
+- NPC walk simulator: the compass letters are now buttons that put that direction at the top, replacing the dropdown, and Fit view moved into the compass. A keyboard button on the right (or ?) opens a Keyboard shortcuts panel like the other menus.
+- NPC walk simulator: the selected NPC's wander, max and aggression range, always-targets, respawn delay and the per-NPC range and destination display toggles moved from the Rules and Display panels into the NPC tool's settings. On/off settings are now animated Toggle On / Toggle Off icons.
+- NPC walk simulator: Space no longer pans (right or middle drag still does) and Ctrl + click selects instead of erasing; Delete removes the selection.
+
+### Added
+- NPC walk simulator: the Select tool picks players, NPCs, spawns, walls, doors, pillars and obstacles with a draggable box or Ctrl + click, and the Move tool drags any of them to another tile, edge or corner. The Player tools switch to the type of the player you click, the NPC and Player Path tools add walk orders on a chosen tick, and the Player Target tool makes the selected player splash the NPC you click, and the NPC Target tool (click an NPC, then a player) makes that NPC continually chase the player. The heatmap target tile is now picked from the Heatmap run panel.
+
 ## [0.47.0] - 2026-10-26
 ### Changed
 - NPC walk simulator: edge doors are now wall pieces that swing open 90 degrees about a hinge, one way only. Closed, a door blocks its own edge; open, it lies along the perpendicular edge at the hinge and blocks that instead (for movement, melee and line of sight). The bar has Hinge and Opens toward buttons for new doors, and the placement preview and placed doors show the hinge, the swing arc and the open position. Diagonal doors block a whole tile and swing 90 degrees into the tile above, below, left or right of where they closed (chosen with the Diagonal opens button), turning to the perpendicular diagonal about the matching corner. Open, they block that neighbouring tile instead.

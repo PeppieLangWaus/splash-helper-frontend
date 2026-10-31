@@ -13,6 +13,7 @@ import ItemPickerPanel from '../components/gearpicker/ItemPickerPanel';
 import GearLoadoutCost from '../components/gearpicker/GearLoadoutCost';
 import BonusSummaryPanel from '../components/gearpicker/BonusSummaryPanel';
 import SplashSafetyIndicator from '../components/gearpicker/SplashSafetyIndicator';
+import MyLoadoutSelect from '../components/gearpicker/MyLoadoutSelect';
 import GuideLoadoutAssignment from '../components/gearpicker/GuideLoadoutAssignment';
 import CopyableField from '../components/CopyableField';
 import PixelText from '../components/PixelText';
@@ -201,6 +202,7 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
 
   const [savedSlug, setSavedSlug] = useState<string | null>(() => (initialSlug ? null : loadGearPickerDraft().savedSlug));
   const [forceEdit, setForceEdit] = useState(false);
+  const [myLoadoutsVersion, setMyLoadoutsVersion] = useState(0);
 
   const [loadingLoadout, setLoadingLoadout] = useState(!!initialSlug);
   const [loadoutError, setLoadoutError] = useState<string | null>(null);
@@ -318,6 +320,7 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
         : await saveGearLoadout(slots, inventory, loadoutName || undefined, token);
       if (!savedSlug) window.history.pushState(null, '', `/gear/${loadout.slug}`);
       setSavedSlug(loadout.slug);
+      setMyLoadoutsVersion((version) => version + 1);
       setFeedback({ type: 'success', message: 'Loadout saved.' });
       return true;
     } catch (err) {
@@ -335,6 +338,7 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
     try {
       await deleteGearLoadout(savedSlug, token);
       setSavedSlug(null);
+      setMyLoadoutsVersion((version) => version + 1);
       setForceEdit(true);
       if (window.location.pathname === `/gear/${savedSlug}`) window.history.replaceState(null, '', '/gear');
       setFeedback({ type: 'success', message: 'Saved loadout deleted.' });
@@ -343,6 +347,32 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
     } finally {
       setDeleting(false);
     }
+  }
+
+  function resetEditorSelection() {
+    setSelectedSlots(new Set());
+    setSelectedInventorySlots(new Set());
+    setShareUrl(null);
+    setFeedback(null);
+    setForceEdit(true);
+  }
+
+  function handleStartNewLoadout() {
+    setSlots({});
+    setInventory(emptyInventory());
+    setLoadoutName('');
+    setSavedSlug(null);
+    resetEditorSelection();
+    window.history.pushState(null, '', '/gear');
+  }
+
+  function handleSwitchToLoadout(loadout: GearLoadout) {
+    setSlots(loadout.slots);
+    setInventory(parseInventory(loadout.inventory, loadout.inventoryQuantities));
+    setLoadoutName(loadout.name ?? '');
+    setSavedSlug(loadout.slug);
+    resetEditorSelection();
+    window.history.pushState(null, '', `/gear/${loadout.slug}`);
   }
 
   async function handleShare() {
@@ -714,6 +744,15 @@ export default function GearPickerView({ initialSlug, readOnly = false }: Props)
 
       {!effectiveReadOnly && (
         <div className="gear-picker-actions">
+          {token && (
+            <MyLoadoutSelect
+              token={token}
+              currentSlug={savedSlug}
+              refreshKey={myLoadoutsVersion}
+              onSelectNew={handleStartNewLoadout}
+              onSelectLoadout={handleSwitchToLoadout}
+            />
+          )}
           <label className="gear-picker-field-label" htmlFor="gear-loadout-name">
             Loadout name
           </label>

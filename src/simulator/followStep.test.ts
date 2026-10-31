@@ -180,3 +180,66 @@ describe('low barriers', () => {
     expect(nextFollowStep(grid, { x: 3, y: 4 }, 1, { x: 6, y: 4 })).toEqual({ kind: 'stuck' });
   });
 });
+
+describe('pillars', () => {
+  it('blocks the one diagonal step through the corner it occupies', () => {
+    const grid = createGrid([], [], [], [], [], [{ x: 2, y: 2, corner: 'ne' }]);
+    expect(nextFollowStep(grid, { x: 2, y: 2 }, 1, { x: 6, y: 6 })).toEqual({ kind: 'step', to: { x: 3, y: 2 } });
+  });
+
+  it('leaves the perpendicular diagonal through the same corner open', () => {
+    const grid = createGrid([], [], [], [], [], [{ x: 2, y: 2, corner: 'ne' }]);
+    expect(nextFollowStep(grid, { x: 3, y: 2 }, 1, { x: 0, y: 4 })).toEqual({ kind: 'step', to: { x: 2, y: 3 } });
+  });
+
+  it('blocks the edge from either diagonal neighbour', () => {
+    const grid = createGrid([], [], [], [], [], [{ x: 2, y: 2, corner: 'ne' }]);
+    expect(nextFollowStep(grid, { x: 3, y: 3 }, 1, { x: -1, y: -1 })).toEqual({ kind: 'step', to: { x: 2, y: 3 } });
+  });
+
+  it('does not block the tile it stands in, only the diagonal through its corner', () => {
+    const grid = createGrid([], [], [], [], [], [{ x: 2, y: 2, corner: 'ne' }]);
+    expect(nextFollowStep(grid, { x: 1, y: 2 }, 1, { x: 2, y: 2 })).toEqual({ kind: 'step', to: { x: 2, y: 2 } });
+  });
+
+  it('blocks the same corner+diagonal whether described directly or as se/sw of a neighbouring tile', () => {
+    // (2,2) 'ne' and (3,3) 'sw' both canonicalize to the same ne-type corner, blocking the same SW-NE diagonal.
+    const direct = createGrid([], [], [], [], [], [{ x: 2, y: 2, corner: 'ne' }]);
+    const viaSw = createGrid([], [], [], [], [], [{ x: 3, y: 3, corner: 'sw' }]);
+    for (const grid of [direct, viaSw]) {
+      expect(nextFollowStep(grid, { x: 2, y: 2 }, 1, { x: 6, y: 6 })).toEqual({ kind: 'step', to: { x: 3, y: 2 } });
+    }
+  });
+});
+
+describe('nextFollowStep around occupied tiles', () => {
+  const occupying = (...tiles: Array<{ x: number; y: number }>) => ({
+    isOccupied: (to: { x: number; y: number }) => tiles.some((tile) => tile.x === to.x && tile.y === to.y),
+  });
+
+  it('falls back to the horizontal step when the diagonal tile is occupied', () => {
+    expect(nextFollowStep(openGrid(), { x: 2, y: 2 }, 1, { x: 6, y: 6 }, occupying({ x: 3, y: 3 }))).toEqual({
+      kind: 'step',
+      to: { x: 3, y: 2 },
+    });
+  });
+
+  it('falls back to the vertical step when the diagonal and horizontal tiles are occupied', () => {
+    expect(nextFollowStep(openGrid(), { x: 2, y: 2 }, 1, { x: 6, y: 6 }, occupying({ x: 3, y: 3 }, { x: 3, y: 2 }))).toEqual({
+      kind: 'step',
+      to: { x: 2, y: 3 },
+    });
+  });
+
+  it('reports the preferred tile as blocked, not stuck, when every open step is occupied', () => {
+    expect(nextFollowStep(openGrid(), { x: 2, y: 4 }, 1, { x: 6, y: 4 }, occupying({ x: 3, y: 4 }))).toEqual({
+      kind: 'blocked',
+      wanted: { x: 3, y: 4 },
+    });
+  });
+
+  it('stays stuck when walls, not occupants, leave no step', () => {
+    const grid = openGrid([{ x: 3, y: 4 }]);
+    expect(nextFollowStep(grid, { x: 2, y: 4 }, 1, { x: 6, y: 4 }, occupying({ x: 3, y: 4 }))).toEqual({ kind: 'stuck' });
+  });
+});

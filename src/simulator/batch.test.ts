@@ -66,7 +66,7 @@ describe('runBatch', () => {
     const result = runBatch(setup, { runs: 20, ticksPerRun: 60, seed: 6 });
 
     expect(result.runsWithDespawn).toBe(20);
-    expect(result.firstDespawn!.mean).toBeGreaterThanOrEqual(4);
+    expect(result.firstDespawn!.mean).toBeGreaterThanOrEqual(3);
     expect(result.firstDespawn!.mean).toBeLessThan(15);
     expect(result.blockedTicks).toBeGreaterThan(0);
     expect(result.visits.get(tileKey({ x: 0, y: 0 }))).toBeGreaterThan(0);
