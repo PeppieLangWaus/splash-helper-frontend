@@ -1,6 +1,6 @@
 import type { EditorTool } from './editorTools';
 
-export type SceneToolGroupId = 'selection' | 'wall' | 'obstacle' | 'npc' | 'player';
+export type SceneToolGroupId = 'selection' | 'wall' | 'obstacle' | 'npc' | 'player' | 'label';
 
 export type SceneToolId =
   | 'select'
@@ -18,7 +18,8 @@ export type SceneToolId =
   | 'splasher'
   | 'blocker'
   | 'player-target'
-  | 'player-path';
+  | 'player-path'
+  | 'label';
 
 export interface SceneToolVariant {
   id: SceneToolId;
@@ -92,6 +93,15 @@ export const SCENE_TOOL_GROUPS: ReadonlyArray<SceneToolGroup> = [
       { id: 'player-path', label: 'Path', icon: 'route', hint: 'With a player selected, click tiles to send it walking there on the tick chosen in the settings.' },
     ],
   },
+  {
+    id: 'label',
+    label: 'Label',
+    icon: 'label',
+    digit: '6',
+    variants: [
+      { id: 'label', label: 'Label', icon: 'label', hint: 'Type the text in the settings, then click a tile or an NPC to give it that label. Labels of one or two characters are always shown, longer ones when you hover. Click with empty text to remove a label; hold Shift to label the tile under an NPC instead of the NPC.' },
+    ],
+  },
 ];
 
 export const DEFAULT_VARIANT_BY_GROUP: Readonly<Record<SceneToolGroupId, SceneToolId>> = {
@@ -100,6 +110,7 @@ export const DEFAULT_VARIANT_BY_GROUP: Readonly<Record<SceneToolGroupId, SceneTo
   obstacle: 'obstacle',
   npc: 'npc',
   player: 'player',
+  label: 'label',
 };
 
 export function groupOfTool(tool: SceneToolId): SceneToolGroup {

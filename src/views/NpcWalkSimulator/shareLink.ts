@@ -11,8 +11,13 @@ import {
 } from '../../simulator/rules';
 import type { BindingSpell, WalkRules } from '../../simulator/rules';
 import { resolveNpcRanges } from '../../simulator/simulation';
-import type { NpcSetup, PlayerSetup, SimulationSetup } from '../../simulator/simulation';
+import type { NpcSetup, PlayerSetup, SimulationSetup, TileLabel } from '../../simulator/simulation';
 import type { Tile } from '../../simulator/tile';
+import { FIT_GUIDE_VIEW, MAX_FOLLOW_RADIUS, MIN_FOLLOW_RADIUS } from './guideView';
+import type { GuideView } from './guideView';
+import { MAX_TILE_LABELS, normalizeLabel } from './labels';
+import { MAX_STEPS, MAX_STEP_TEXT_LENGTH, MAX_STEP_TICK, sortedSteps } from './sceneSteps';
+import type { SceneStep } from './sceneSteps';
 
 export const SHARE_QUERY_PARAM = 's';
 export const SCENE_QUERY_PARAM = 'scene';
@@ -25,11 +30,15 @@ const BINARY_FORMAT_MARKER = 2;
 const MAX_RANGE = 50;
 const MAX_TICKS = 1_000_000;
 const MAX_SEED = 0xffffffff;
+const FOLLOW_VIEW_MODE = 1;
+const STATIC_VIEW_MODE = 2;
 
 export interface SharedState {
   setup: SimulationSetup;
   seed: number;
   targetTile: Tile | null;
+  steps?: SceneStep[];
+  guideView?: GuideView;
 }
 
 type TileTuple = [number, number];
@@ -42,6 +51,12 @@ type DoorSwingTuple = [x: number, y: number, side: 0 | 1, flags: 1 | 2 | 3];
 type DiagonalSwingTuple = [x: number, y: number, orientation: 0 | 1, code: 1 | 2 | 3];
 type NpcTargetTuple = [npcIndex: number, playerIndex: number];
 type PillarTuple = [x: number, y: number, corner: 0 | 1 | 2 | 3];
+type StepTuple = [tick: number, text: string];
+type TileLabelTuple = [x: number, y: number, text: string];
+type NpcLabelTuple = [npcIndex: number, text: string];
+type GuideViewTuple =
+  | [mode: typeof FOLLOW_VIEW_MODE, radius: number, playerIndex: number]
+  | [mode: typeof STATIC_VIEW_MODE, minX: number, maxX: number, minY: number, maxY: number];
 type ActionTuple =
   | [playerIndex: number, tick: number, kind: 0 | 3 | 4 | 5 | 6, npcIndex: number]
   | [playerIndex: number, tick: number, kind: 1 | 2, x: number, y: number]
@@ -63,6 +78,10 @@ interface Payload {
   k?: DiagonalSwingTuple[];
   q?: NpcTargetTuple[];
   i?: PillarTuple[];
+  e?: StepTuple[];
+  l?: TileLabelTuple[];
+  f?: NpcLabelTuple[];
+  c?: GuideViewTuple;
   r: Partial<WalkRules>;
   t: TileTuple | null;
   s: number;
@@ -267,7 +286,7 @@ function writeBinaryPayload(payload: Payload): number[] {
     writer.signed(payload.t[1]);
   }
   writer.unsigned(payload.s);
-  const sectionSizes = [payload.a?.length, payload.m?.length, payload.h?.length, payload.k?.length, payload.q?.length, payload.i?.length];
+  const sectionSizes = [payload.a?.length, payload.m?.length, payload.h?.length, payload.k?.length, payload.q?.length, payload.i?.length, payload.e?.length, payload.l?.length, payload.f?.length, payload.c ? 1 : 0];
   const lastUsedSection = sectionSizes.reduce((last: number, size, index) => (size ? index : last), -1);
   if (lastUsedSection >= 0) writeActions(writer, payload.a ?? []);
   if (lastUsedSection >= 1) writeSwampbarkPlayers(writer, payload.m ?? []);
@@ -275,7 +294,129 @@ function writeBinaryPayload(payload: Payload): number[] {
   if (lastUsedSection >= 3) writeDiagonalSwings(writer, payload.k ?? []);
   if (lastUsedSection >= 4) writeNpcTargets(writer, payload.q ?? []);
   if (lastUsedSection >= 5) writePillars(writer, payload.i ?? []);
+  if (lastUsedSection >= 6) writeSteps(writer, payload.e ?? []);
+  if (lastUsedSection >= 7) writeTileLabels(writer, payload.l ?? []);
+  if (lastUsedSection >= 8) writeNpcLabels(writer, payload.f ?? []);
+  if (payload.c) writeGuideView(writer, payload.c);
   return writer.bytes;
+}
+
+function writeSteps(writer: ByteWriter, steps: StepTuple[]) {
+  writer.unsigned(steps.length);
+  for (const [tick, text] of steps) {
+    writer.unsigned(tick);
+    writer.text(text);
+  }
+}
+
+function readSteps(reader: ByteReader): unknown[][] {
+  const count = reader.unsigned();
+  if (count > MAX_STEPS) throw new RangeError('Too many steps in share link');
+  return Array.from({ length: count }, () => [reader.unsigned(), reader.text()]);
+}
+
+function parseSteps(value: unknown): SceneStep[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_STEPS) return null;
+  const steps: SceneStep[] = [];
+  for (const item of value) {
+    if (!isTuple(item, 2) || !isIntegerInRange(item[0], 0, MAX_STEP_TICK) || typeof item[1] !== 'string') return null;
+    steps.push({ tick: item[0], text: item[1].slice(0, MAX_STEP_TEXT_LENGTH) });
+  }
+  return steps;
+}
+
+function writeTileLabels(writer: ByteWriter, labels: TileLabelTuple[]) {
+  writer.unsigned(labels.length);
+  for (const [x, y, text] of labels) {
+    writer.signed(x);
+    writer.signed(y);
+    writer.text(text);
+  }
+}
+
+function readTileLabels(reader: ByteReader): unknown[][] {
+  const count = reader.unsigned();
+  if (count > MAX_TILE_LABELS) throw new RangeError('Too many labels in share link');
+  return Array.from({ length: count }, () => [reader.signed(), reader.signed(), reader.text()]);
+}
+
+function writeGuideView(writer: ByteWriter, view: GuideViewTuple) {
+  writer.unsigned(view[0]);
+  if (view[0] === FOLLOW_VIEW_MODE) {
+    writer.unsigned(view[1]);
+    writer.unsigned(view[2]);
+    return;
+  }
+  for (const coordinate of view.slice(1)) writer.signed(coordinate);
+}
+
+function readGuideView(reader: ByteReader): unknown[] {
+  const mode = reader.unsigned();
+  if (mode === FOLLOW_VIEW_MODE) return [mode, reader.unsigned(), reader.unsigned()];
+  if (mode === STATIC_VIEW_MODE) return [mode, reader.signed(), reader.signed(), reader.signed(), reader.signed()];
+  throw new RangeError('Unknown guide view in share link');
+}
+
+function parseGuideView(value: unknown): GuideView | null {
+  if (value === undefined) return FIT_GUIDE_VIEW;
+  if (!Array.isArray(value)) return null;
+  if (value[0] === FOLLOW_VIEW_MODE) {
+    const [, radius, playerIndex] = value as unknown[];
+    if (value.length !== 3 || !isIntegerInRange(radius, MIN_FOLLOW_RADIUS, MAX_FOLLOW_RADIUS) || !isIntegerInRange(playerIndex, 0, MAX_ITEMS)) return null;
+    return { mode: 'follow', radius, playerIndex };
+  }
+  if (value[0] === STATIC_VIEW_MODE) {
+    const [, minX, maxX, minY, maxY] = value as unknown[];
+    if (value.length !== 5 || !isCoordinate(minX) || !isCoordinate(maxX) || !isCoordinate(minY) || !isCoordinate(maxY)) return null;
+    if (minX > maxX || minY > maxY) return null;
+    return { mode: 'static', bounds: { minX, maxX, minY, maxY } };
+  }
+  return null;
+}
+
+function guideViewTuple(view: GuideView): GuideViewTuple | undefined {
+  if (view.mode === 'follow') return [FOLLOW_VIEW_MODE, view.radius, view.playerIndex];
+  if (view.mode === 'static') return [STATIC_VIEW_MODE, view.bounds.minX, view.bounds.maxX, view.bounds.minY, view.bounds.maxY];
+  return undefined;
+}
+
+function writeNpcLabels(writer: ByteWriter, labels: NpcLabelTuple[]) {
+  writer.unsigned(labels.length);
+  for (const [npcIndex, text] of labels) {
+    writer.unsigned(npcIndex);
+    writer.text(text);
+  }
+}
+
+function readNpcLabels(reader: ByteReader): unknown[][] {
+  const count = reader.unsigned();
+  if (count > MAX_NPCS) throw new RangeError('Too many NPC labels in share link');
+  return Array.from({ length: count }, () => [reader.unsigned(), reader.text()]);
+}
+
+function parseTileLabels(value: unknown): TileLabel[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_TILE_LABELS) return null;
+  const labels: TileLabel[] = [];
+  for (const item of value) {
+    if (!isTuple(item, 3) || !isCoordinate(item[0]) || !isCoordinate(item[1]) || typeof item[2] !== 'string') return null;
+    const text = normalizeLabel(item[2]);
+    if (text !== '') labels.push({ x: item[0], y: item[1], text });
+  }
+  return labels;
+}
+
+function parseNpcLabels(value: unknown, npcs: NpcSetup[]): NpcSetup[] | null {
+  if (value === undefined) return npcs;
+  if (!Array.isArray(value) || value.length > MAX_NPCS) return null;
+  const labels = new Map<number, string>();
+  for (const item of value) {
+    if (!isTuple(item, 2) || !isIntegerInRange(item[0], 0, npcs.length - 1) || typeof item[1] !== 'string') return null;
+    const text = normalizeLabel(item[1]);
+    if (text !== '') labels.set(item[0], text);
+  }
+  return npcs.map((npc, index) => (labels.has(index) ? { ...npc, label: labels.get(index) } : npc));
 }
 
 function writePillars(writer: ByteWriter, pillars: PillarTuple[]) {
@@ -418,11 +559,15 @@ function readBinaryPayload(bytes: Uint8Array): Record<string, unknown> {
   const k = reader.isAtEnd ? undefined : readDoorSwings(reader);
   const q = reader.isAtEnd ? undefined : readNpcTargets(reader);
   const i = reader.isAtEnd ? undefined : readPillars(reader);
+  const e = reader.isAtEnd ? undefined : readSteps(reader);
+  const l = reader.isAtEnd ? undefined : readTileLabels(reader);
+  const f = reader.isAtEnd ? undefined : readNpcLabels(reader);
+  const c = reader.isAtEnd ? undefined : readGuideView(reader);
   if (!reader.isAtEnd) throw new RangeError('Unexpected data after share link');
-  return { v: FORMAT_VERSION, n, o, w, d, g, j, p, a, m, h, k, q, i, r, t, s };
+  return { v: FORMAT_VERSION, n, o, w, d, g, j, p, a, m, h, k, q, i, e, l, f, c, r, t, s };
 }
 
-export function encodeSharedState({ setup, seed, targetTile }: SharedState): string {
+export function encodeSharedState({ setup, seed, targetTile, steps = [], guideView = FIT_GUIDE_VIEW }: SharedState): string {
   const rules = { ...DEFAULT_WALK_RULES, ...setup.rules };
   const payload: Payload = {
     v: FORMAT_VERSION,
@@ -482,6 +627,10 @@ export function encodeSharedState({ setup, seed, targetTile }: SharedState): str
     m: setup.players.flatMap((player, index) => (player.swampbark ? [index] : [])),
     q: setup.npcs.flatMap((npc, index): NpcTargetTuple[] => (npc.targetPlayerId === undefined ? [] : [[index, npc.targetPlayerId]])),
     i: (setup.pillars ?? []).map((pillar): PillarTuple => [pillar.x, pillar.y, PILLAR_CORNER_ORDER.indexOf(pillar.corner) as 0 | 1 | 2 | 3]),
+    e: sortedSteps(steps).map((step): StepTuple => [step.tick, step.text]),
+    l: (setup.tileLabels ?? []).map((label): TileLabelTuple => [label.x, label.y, label.text]),
+    f: setup.npcs.flatMap((npc, index): NpcLabelTuple[] => (npc.label ? [[index, npc.label]] : [])),
+    c: guideViewTuple(guideView),
     r: rulesOverrides(rules),
     t: targetTile ? [targetTile.x, targetTile.y] : null,
     s: seed >>> 0,
@@ -745,7 +894,7 @@ export function decodeSharedState(encoded: string): SharedState | null {
     return null;
   }
   if (typeof payload !== 'object' || payload === null) return null;
-  const { v, n, o, w, d, g, j, p, a, m, h, k, q, i, r, t, s } = payload as Record<string, unknown>;
+  const { v, n, o, w, d, g, j, p, a, m, h, k, q, i, e, l, f, c, r, t, s } = payload as Record<string, unknown>;
   if (v !== FORMAT_VERSION || !isIntegerInRange(s, 0, MAX_SEED)) return null;
 
   const npcs = parseNpcs(n);
@@ -762,7 +911,11 @@ export function decodeSharedState(encoded: string): SharedState | null {
   const targetedNpcs = sequenced && parseNpcTargets(q, sequenced.npcs, sequenced.players);
   const pillars = parsePillars(i);
   const rules = parseRules(r ?? {});
-  if (!sequenced || !targetedNpcs || !blockedTiles || !walls || !diagonalWalls || !doors || !diagonalDoors || !pillars || !rules) return null;
+  const steps = parseSteps(e);
+  const tileLabels = parseTileLabels(l);
+  const labelledNpcs = targetedNpcs && parseNpcLabels(f, targetedNpcs);
+  const guideView = parseGuideView(c);
+  if (!tileLabels || !labelledNpcs || !steps || !guideView || !sequenced ||  !blockedTiles || !walls || !diagonalWalls || !doors || !diagonalDoors || !pillars || !rules) return null;
 
   let targetTile: Tile | null = null;
   if (t !== null && t !== undefined) {
@@ -772,9 +925,11 @@ export function decodeSharedState(encoded: string): SharedState | null {
   }
 
   return {
-    setup: { blockedTiles, walls, doors, diagonalWalls, diagonalDoors, pillars, npcs: targetedNpcs, players: sequenced.players, rules },
+    setup: { blockedTiles, walls, doors, diagonalWalls, diagonalDoors, pillars, tileLabels, npcs: labelledNpcs, players: sequenced.players, rules },
     seed: s,
     targetTile,
+    steps: sortedSteps(steps),
+    guideView,
   };
 }
 
@@ -783,8 +938,30 @@ export function readSharedStateFromLocation(): SharedState | null {
   return encoded ? decodeSharedState(encoded) : null;
 }
 
+const VIEW_SCENE_PATH = /^\/tools\/npc-walk\/view\/([^/]+)\/?$/;
+const GUIDE_SCENE_PATH = /^\/tools\/npc-walk\/guide-scene\/([^/]+)\/?$/;
+const VIEW_GUIDE_SCENE_PATH = /^\/tools\/npc-walk\/view\/guide\/([^/]+)\/?$/;
+
 export function readSceneIdFromLocation(): string | null {
+  const match = window.location.pathname.match(VIEW_SCENE_PATH);
+  if (match && match[1] !== 'guide') return decodeURIComponent(match[1]);
   return new URLSearchParams(window.location.search).get(SCENE_QUERY_PARAM);
+}
+
+export function readGuideNameFromLocation(): string | null {
+  const match = window.location.pathname.match(GUIDE_SCENE_PATH) ?? window.location.pathname.match(VIEW_GUIDE_SCENE_PATH);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+/** The view-only page of a saved scene or guide scene, which shows just the time controls and the guide steps. */
+export function viewPathOf(target: { sceneId: string } | { guideName: string }): string {
+  return 'guideName' in target
+    ? `/tools/npc-walk/view/guide/${encodeURIComponent(target.guideName)}`
+    : `/tools/npc-walk/view/${encodeURIComponent(target.sceneId)}`;
+}
+
+export function isViewPath(pathname: string): boolean {
+  return VIEW_GUIDE_SCENE_PATH.test(pathname) || VIEW_SCENE_PATH.test(pathname);
 }
 
 export function removeShareFromLocation(): void {

@@ -8,10 +8,11 @@ import { extractCheckpoints } from '../../simulator/playerPathing';
 import { retreatDirection } from '../../simulator/retreat';
 import { chaseDestination, isNpcDespawned, isNpcFrozen, isNpcInCombat, isExemptFromStuckDespawn, isNpcStunned, ticksUntilStuckDespawn } from '../../simulator/simulation';
 import type { NpcState, SimulationSetup, SimulationState } from '../../simulator/simulation';
-import { chebyshevDistance, sameTile } from '../../simulator/tile';
+import { chebyshevDistance, footprint, sameTile } from '../../simulator/tile';
 import type { Tile } from '../../simulator/tile';
 import { colors } from '../../theme';
 import type { QuarterTurns } from './camera';
+import { isShownAlways, normalizeLabel } from './labels';
 import type { Selectable, TileRect } from './selection';
 import type { BrushLine } from './wallLine';
 
@@ -79,6 +80,7 @@ export interface SimulationView {
   hoverDiagonal: DiagonalWall | null;
   pillarHoverPreview: Pillar | null;
   obstacleHoverTile: Tile | null;
+  hoverTile: Tile | null;
   selectedNpcIndex: number;
   targetTile: Tile | null;
   viewport: WorldViewport;
@@ -174,6 +176,78 @@ export function drawSimulation(ctx: CanvasRenderingContext2D, view: SimulationVi
   for (const npc of simulation.npcs) drawNpc(ctx, simulation, npc, npc.index === view.selectedNpcIndex, view.turns);
   drawAttackEffects(ctx, simulation);
   drawSelection(ctx, view);
+  drawLabels(ctx, view);
+}
+
+const LABEL_FONT = 'bold 11px sans-serif';
+const LABEL_PADDING_X = 4;
+const LABEL_HEIGHT = 15;
+
+interface PlacedLabel {
+  text: string;
+  anchor: Tile;
+  footprintTiles: Tile[];
+  placement: 'centre' | 'below';
+}
+
+function placedLabels(view: SimulationView): PlacedLabel[] {
+  const tileLabels = (view.setup.tileLabels ?? []).map(
+    (label): PlacedLabel => ({ text: label.text, anchor: label, footprintTiles: [label], placement: 'centre' }),
+  );
+  const npcLabels = view.simulation.npcs.flatMap((npc): PlacedLabel[] => {
+    const text = view.setup.npcs[npc.index]?.label;
+    if (!text || isNpcDespawned(npc)) return [];
+    return [{ text, anchor: npc.tile, footprintTiles: footprint(npc.tile, npc.size), placement: 'below' }];
+  });
+  return [...tileLabels, ...npcLabels].filter((label) => normalizeLabel(label.text) !== '');
+}
+
+/** Draws in screen-upright coordinates around a world point, so a rotated view never turns the text sideways. */
+function inUprightFrame(ctx: CanvasRenderingContext2D, turns: QuarterTurns, x: number, y: number, draw: () => void): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate((-turns * Math.PI) / 2);
+  draw();
+  ctx.restore();
+}
+
+function drawLabelPill(
+  ctx: CanvasRenderingContext2D,
+  turns: QuarterTurns,
+  text: string,
+  [x, y]: [number, number],
+  screenOffsetY: number,
+  isTooltip: boolean,
+): void {
+  ctx.font = LABEL_FONT;
+  const width = Math.max(LABEL_HEIGHT, ctx.measureText(text).width + LABEL_PADDING_X * 2);
+  inUprightFrame(ctx, turns, x, y, () => {
+    ctx.fillStyle = isTooltip ? colors.panel : 'rgba(21, 17, 13, 0.82)';
+    ctx.strokeStyle = isTooltip ? colors.accentText : colors.borderStrong;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(-width / 2, screenOffsetY - LABEL_HEIGHT / 2, width, LABEL_HEIGHT, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = colors.text;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 0, screenOffsetY + 0.5);
+  });
+}
+
+function drawLabels(ctx: CanvasRenderingContext2D, view: SimulationView): void {
+  const labels = placedLabels(view);
+  const { hoverTile, turns } = view;
+  for (const label of labels) {
+    if (!isShownAlways(normalizeLabel(label.text))) continue;
+    const offset = label.placement === 'below' ? CELL_SIZE * 0.62 : 0;
+    drawLabelPill(ctx, turns, normalizeLabel(label.text), geometry.centre(label.anchor), offset, false);
+  }
+  if (!hoverTile) return;
+  const hovered = labels.find((label) => !isShownAlways(normalizeLabel(label.text)) && label.footprintTiles.some((tile) => sameTile(tile, hoverTile)));
+  if (!hovered) return;
+  drawLabelPill(ctx, turns, normalizeLabel(hovered.text), geometry.centre(hoverTile), -CELL_SIZE * 0.85, true);
 }
 
 const SELECTION_COLOR = '#38bdf8';

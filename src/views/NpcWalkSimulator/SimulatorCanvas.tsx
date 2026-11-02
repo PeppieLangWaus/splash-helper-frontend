@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PointerEvent } from 'react';
+import type { PointerEvent, RefObject } from 'react';
 import { fitCamera, rotationMatrix, screenToWorld, turnsForTop, visibleWorldBounds, zoomCameraAt, zoomLimits } from './camera';
 import type { Camera, CompassDirection } from './camera';
-import { CELL_SIZE, drawSimulation } from './drawSimulation';
+import { drawSimulation } from './drawSimulation';
 import type { SimulationView } from './drawSimulation';
-import { focusTileBounds } from './focusRegion';
+import { visibleTileBounds, worldRectOfTiles } from './guideView';
 import { pointerTargetFromWorldPoint } from './pointerTarget';
 import type { PointerTarget } from './pointerTarget';
+import type { TileBounds } from '../../simulator/tile';
 import { EMPTY_BRUSH_LINE, brushLine, isEmptyBrushLine, vertexFromWorldPoint } from './wallLine';
 import type { BrushLine, Vertex } from './wallLine';
 import { colors } from '../../theme';
@@ -21,6 +22,9 @@ interface Props {
   view: Omit<SimulationView, 'viewport' | 'zoom' | 'turns'>;
   top: CompassDirection;
   frame: number;
+  focusBounds: TileBounds;
+  freezeCameraOnClick: boolean;
+  visibleTilesRef?: RefObject<(() => TileBounds) | null>;
   camera: Camera | null;
   onCameraChange: (camera: Camera | null) => void;
   onPointerTarget: (target: PointerTarget, isDragContinuation: boolean, modifiers: PointerModifiers) => void;
@@ -56,6 +60,9 @@ export default function SimulatorCanvas({
   view,
   top,
   frame,
+  focusBounds,
+  freezeCameraOnClick,
+  visibleTilesRef,
   camera: cameraOverride,
   onCameraChange,
   onPointerTarget,
@@ -74,19 +81,7 @@ export default function SimulatorCanvas({
   const [isPanning, setIsPanning] = useState(false);
 
   const turns = turnsForTop(top);
-  const focus = focusTileBounds(view.setup);
-  const fit = fitCamera(
-    size.width,
-    size.height,
-    {
-      x: focus.minX * CELL_SIZE,
-      y: -(focus.maxY + 1) * CELL_SIZE,
-      width: (focus.maxX - focus.minX + 1) * CELL_SIZE,
-      height: (focus.maxY - focus.minY + 1) * CELL_SIZE,
-    },
-    undefined,
-    turns,
-  );
+  const fit = fitCamera(size.width, size.height, worldRectOfTiles(focusBounds), undefined, turns);
   const camera = cameraOverride ?? fit;
   const { minZoom, maxZoom } = zoomLimits(fit);
 
@@ -94,6 +89,14 @@ export default function SimulatorCanvas({
   useEffect(() => {
     latestRef.current = { camera, minZoom, maxZoom, onCameraChange };
   });
+
+  useEffect(() => {
+    if (!visibleTilesRef) return;
+    visibleTilesRef.current = () => visibleTileBounds(camera, size.width, size.height, turns);
+    return () => {
+      visibleTilesRef.current = null;
+    };
+  }, [visibleTilesRef, camera, size, turns]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -180,7 +183,7 @@ export default function SimulatorCanvas({
       return;
     }
     if (event.button !== LEFT_BUTTON) return;
-    if (cameraOverride === null && size.width > 0) onCameraChange(camera);
+    if (freezeCameraOnClick && cameraOverride === null && size.width > 0) onCameraChange(camera);
     const modifiers = modifiersOf(event);
     const target = targetUnderPointer(event);
     if (isBrushTool && !modifiers.ctrl) {

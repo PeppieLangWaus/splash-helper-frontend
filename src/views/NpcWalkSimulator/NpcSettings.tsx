@@ -8,6 +8,7 @@ import {
 import type { NpcSetup, SimulationSetup } from '../../simulator/simulation';
 import type { NpcOverlayVisibility } from './drawSimulation';
 import { withNpcTarget } from './editorTools';
+import { MAX_LABEL_LENGTH } from './labels';
 import { Field, NumberField, SectionTitle, ToggleSwitch } from './settingsFields';
 import { describePlayer, fieldInputStyle, smallButtonStyle } from './settingsHelpers';
 
@@ -54,6 +55,17 @@ export default function NpcSettings({ setup, npcIndex, overlays, onSelectNpc, on
             Remove
           </button>
         </span>
+      </Field>
+
+      <Field label="Label">
+        <input
+          type="text"
+          placeholder="Shown on the NPC"
+          maxLength={MAX_LABEL_LENGTH}
+          style={{ ...fieldInputStyle, width: 130 }}
+          value={npc.label ?? ''}
+          onChange={(event) => changeNpc({ label: event.target.value === '' ? undefined : event.target.value })}
+        />
       </Field>
 
       <SectionTitle

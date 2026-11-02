@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { SCENE_TOOL_GROUPS, cycleVariant, groupForDigit, groupOfTool, paintToolFor, playerToolForKind } from './sceneTools';
 
 describe('scene tools', () => {
-  it('binds Ctrl + 1 to 5 to the five tool groups in order', () => {
-    expect(['1', '2', '3', '4', '5'].map((digit) => groupForDigit(digit)?.id)).toEqual(['selection', 'wall', 'obstacle', 'npc', 'player']);
-    expect(groupForDigit('6')).toBeUndefined();
+  it('binds Ctrl + 1 to 6 to the six tool groups in order', () => {
+    expect(['1', '2', '3', '4', '5', '6'].map((digit) => groupForDigit(digit)?.id)).toEqual(['selection', 'wall', 'obstacle', 'npc', 'player', 'label']);
+    expect(groupForDigit('7')).toBeUndefined();
   });
 
   it('cycles through a group’s options and wraps in both directions', () => {
@@ -30,5 +30,6 @@ describe('scene tools', () => {
     expect(paintToolFor('low-wall')).toBe('wall');
     expect(paintToolFor('select')).toBeNull();
     expect(paintToolFor('npc-path')).toBeNull();
+    expect(paintToolFor('label')).toBeNull();
   });
 });

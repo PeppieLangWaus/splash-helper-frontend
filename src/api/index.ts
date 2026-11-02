@@ -782,20 +782,63 @@ export async function devReset(): Promise<{ message: string; collectionsCleared:
   return { message: data.message ?? 'Dev data reset', collectionsCleared: data.collectionsCleared ?? [] };
 }
 
-export async function createSimulatorSceneLink(scene: string): Promise<{ id: string; url: string }> {
-  const res = await fetch(`${BASE}/simulator-scenes`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scene }),
-  });
-  const data = (await res.json()) as { id?: string; url?: string; error?: string };
-  if (!res.ok || !data.id || !data.url) throw new Error(data.error ?? 'Failed to create a link for this scene');
-  return { id: data.id, url: data.url };
+export interface SimulatorSceneSummary {
+  id: string;
+  name: string;
+  isPublic: boolean;
+  guideName: string | null;
+  username: string;
+  url: string;
+  updatedAt: string;
 }
 
-export async function getSimulatorScene(id: string): Promise<string> {
-  const res = await fetch(`${BASE}/simulator-scenes/${encodeURIComponent(id)}`);
-  const data = (await res.json()) as { scene?: string; error?: string };
-  if (!res.ok || !data.scene) throw new Error(data.error ?? 'Scene not found');
-  return data.scene;
+export interface SimulatorSceneDetail extends SimulatorSceneSummary {
+  scene: string;
+  isOwner: boolean;
+}
+
+export interface SimulatorSceneFields {
+  scene?: string;
+  name?: string;
+  isPublic?: boolean;
+  guideName?: string | null;
+}
+
+async function simulatorSceneRequest<T>(path: string, token: string | null, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(`${BASE}/simulator-scenes${path}`, {
+    method: init.method,
+    headers: {
+      ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? authHeaders(token) : {}),
+    },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? 'Scene request failed');
+  return data;
+}
+
+export function createSimulatorScene(fields: SimulatorSceneFields, token: string): Promise<SimulatorSceneSummary> {
+  return simulatorSceneRequest('', token, { method: 'POST', body: fields });
+}
+
+export function updateSimulatorScene(id: string, fields: SimulatorSceneFields, token: string): Promise<SimulatorSceneSummary> {
+  return simulatorSceneRequest(`/${encodeURIComponent(id)}`, token, { method: 'PUT', body: fields });
+}
+
+export async function mySimulatorScenes(token: string): Promise<SimulatorSceneSummary[]> {
+  return (await simulatorSceneRequest<{ scenes: SimulatorSceneSummary[] }>('/mine', token)).scenes;
+}
+
+export async function deleteSimulatorScene(id: string, token: string): Promise<void> {
+  await simulatorSceneRequest(`/${encodeURIComponent(id)}`, token, { method: 'DELETE' });
+}
+
+/** `token` is optional: a private scene only opens for its owner. */
+export function getSimulatorScene(id: string, token: string | null): Promise<SimulatorSceneDetail> {
+  return simulatorSceneRequest(`/${encodeURIComponent(id)}`, token);
+}
+
+export function getGuideSimulatorScene(guideName: string): Promise<SimulatorSceneDetail> {
+  return simulatorSceneRequest(`/guide/${encodeURIComponent(guideName)}`, null);
 }

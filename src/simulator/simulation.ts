@@ -94,6 +94,11 @@ export interface NpcSetup {
   respawnDelayTicks?: number;
   targetPlayerId?: number;
   actions?: NpcAction[];
+  label?: string;
+}
+
+export interface TileLabel extends Tile {
+  text: string;
 }
 
 export interface SimulationSetup {
@@ -103,6 +108,7 @@ export interface SimulationSetup {
   diagonalWalls?: DiagonalWall[];
   diagonalDoors?: DiagonalDoor[];
   pillars?: Pillar[];
+  tileLabels?: TileLabel[];
   npcs: NpcSetup[];
   players: PlayerSetup[];
   rules?: Partial<WalkRules>;

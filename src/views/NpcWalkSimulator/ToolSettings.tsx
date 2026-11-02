@@ -9,6 +9,7 @@ import MaterialIcon from './MaterialIcon';
 import NpcSettings from './NpcSettings';
 import { describeSelectable } from './selection';
 import type { Selectable } from './selection';
+import { MAX_LABEL_LENGTH, withNpcLabel, withoutTileLabel } from './labels';
 import { groupOfTool, variantOfTool } from './sceneTools';
 import type { SceneToolId } from './sceneTools';
 import { Field, HelpTip, SectionTitle, ToggleSwitch } from './settingsFields';
@@ -19,6 +20,7 @@ export type DoorSwingChoice = Required<DoorSwing>;
 const DIAGONAL_SWING_ARROWS: Record<DiagonalSwing, string> = { down: '↓', left: '←', up: '↑', right: '→' };
 
 const MAX_LISTED_SELECTION = 8;
+const MAX_LISTED_LABELS = 8;
 
 interface PathStep {
   tick: number;
@@ -103,6 +105,21 @@ interface Props {
   walkNow: boolean;
   onWalkNowChange: (enabled: boolean) => void;
   onSetupChange: (next: SimulationSetup) => void;
+  labelText: string;
+  onLabelTextChange: (text: string) => void;
+}
+
+function LabelRow({ where, text, onRemove }: { where: string; text: string; onRemove: () => void }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', color: colors.textMuted }}>
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={text}>
+        {where}: {text}
+      </span>
+      <button type="button" style={smallButtonStyle} onClick={onRemove}>
+        Remove
+      </button>
+    </div>
+  );
 }
 
 function Section({ children }: { children: ReactNode }) {
@@ -138,6 +155,37 @@ export default function ToolSettings(props: Props) {
             )}
           </>
         );
+      case 'label': {
+        const tileLabels = setup.tileLabels ?? [];
+        const npcLabels = setup.npcs.flatMap((npc, index) => (npc.label ? [{ index, text: npc.label }] : []));
+        return (
+          <>
+            <SectionTitle help="Click a tile or an NPC to give it this text. Labels of one or two characters are always shown; longer ones appear when you hover. Clicking with empty text removes the label. Shift + click labels the tile under an NPC instead of the NPC.">
+              New label
+            </SectionTitle>
+            <input
+              type="text"
+              aria-label="Label text"
+              placeholder="Text, empty removes"
+              maxLength={MAX_LABEL_LENGTH}
+              style={{ ...fieldInputStyle, width: '100%', boxSizing: 'border-box' }}
+              value={props.labelText}
+              onChange={(event) => props.onLabelTextChange(event.target.value)}
+            />
+            <SectionTitle>Labels</SectionTitle>
+            {tileLabels.length + npcLabels.length === 0 && <span style={{ color: colors.textFaint, fontSize: '0.82rem' }}>No labels yet.</span>}
+            {npcLabels.slice(0, MAX_LISTED_LABELS).map(({ index, text }) => (
+              <LabelRow key={`npc-${index}`} where={`NPC ${index}`} text={text} onRemove={() => onSetupChange(withNpcLabel(setup, index, ''))} />
+            ))}
+            {tileLabels.slice(0, Math.max(0, MAX_LISTED_LABELS - npcLabels.length)).map((label) => (
+              <LabelRow key={`${label.x},${label.y}`} where={`(${label.x}, ${label.y})`} text={label.text} onRemove={() => onSetupChange(withoutTileLabel(setup, label))} />
+            ))}
+            {tileLabels.length + npcLabels.length > MAX_LISTED_LABELS && (
+              <span style={{ color: colors.textFaint, fontSize: '0.82rem' }}>and {tileLabels.length + npcLabels.length - MAX_LISTED_LABELS} more</span>
+            )}
+          </>
+        );
+      }
       case 'door':
         return (
           <>

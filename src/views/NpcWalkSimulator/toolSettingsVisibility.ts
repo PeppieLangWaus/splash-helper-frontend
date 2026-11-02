@@ -9,6 +9,7 @@ export function hasToolSettings(tool: SceneToolId, setup: SimulationSetup, selec
     case 'move':
       return selection.length > 0;
     case 'door':
+    case 'label':
     case 'npc':
     case 'npc-spawn':
     case 'npc-target':

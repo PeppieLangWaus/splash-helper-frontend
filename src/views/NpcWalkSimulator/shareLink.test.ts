@@ -48,6 +48,16 @@ function sortedRowMajor<T extends { x: number; y: number }>(items: T[]): T[] {
 }
 
 describe('share links', () => {
+  it('round-trips guide steps in tick order, and decodes older links with none', () => {
+    const steps = [
+      { tick: 9, text: 'Close the door' },
+      { tick: 0, text: 'Aggro the knight and stand on (2, 3)' },
+    ];
+    const decoded = decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, steps }));
+    expect(decoded!.steps).toEqual([steps[1], steps[0]]);
+    expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null }))!.steps).toEqual([]);
+  });
+
   it('round-trips a setup, the seed and the target tile', () => {
     const encoded = encodeSharedState({ setup, seed: 123456789, targetTile: { x: 3, y: -4 } });
     const decoded = decodeSharedState(encoded);
@@ -395,5 +405,61 @@ describe('decoding bad links', () => {
     };
     const decoded = decodeSharedState(encodeSharedState({ setup: withDoorActions, seed: 5, targetTile: null }));
     expect(decoded!.setup.players).toEqual(withDoorActions.players);
+  });
+
+  it('round-trips the guide view, and decodes older links as fitting the scene', () => {
+    const follow = { mode: 'follow', radius: 12, playerIndex: 1 } as const;
+    const fixed = { mode: 'static', bounds: { minX: -8, maxX: 14, minY: -3, maxY: 20 } } as const;
+    expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, guideView: follow }))!.guideView).toEqual(follow);
+    expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, guideView: fixed }))!.guideView).toEqual(fixed);
+    expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null }))!.guideView).toEqual({ mode: 'fit' });
+  });
+
+  it('keeps labels, steps and the guide view together', () => {
+    const guideView = { mode: 'follow', radius: 5, playerIndex: 0 } as const;
+    const labelled = { ...setup, tileLabels: [{ x: 1, y: 2, text: 'A' }] };
+    const steps = [{ tick: 4, text: 'Go' }];
+    const decoded = decodeSharedState(encodeSharedState({ setup: labelled, seed: 3, targetTile: null, steps, guideView }));
+    expect(decoded!.setup.tileLabels).toEqual(labelled.tileLabels);
+    expect(decoded!.steps).toEqual(steps);
+    expect(decoded!.guideView).toEqual(guideView);
+  });
+
+  it('rejects a guide view with an out of range radius or inverted tiles', () => {
+    const radius = { mode: 'follow', radius: 500, playerIndex: 0 } as const;
+    const inverted = { mode: 'static', bounds: { minX: 5, maxX: 1, minY: 0, maxY: 1 } } as const;
+    expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, guideView: radius }))).toBeNull();
+    expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, guideView: inverted }))).toBeNull();
+  });
+
+  it('round-trips tile and NPC labels together with steps', () => {
+    const labelled: SimulationSetup = {
+      ...setup,
+      tileLabels: [
+        { x: 3, y: -2, text: 'A' },
+        { x: -7, y: 4, text: 'Bank booth' },
+      ],
+      npcs: setup.npcs.map((npc, index) => (index === 1 ? { ...npc, label: 'Knight ✓' } : npc)),
+    };
+    const decoded = decodeSharedState(encodeSharedState({ setup: labelled, seed: 3, targetTile: null, steps: [{ tick: 2, text: 'Go' }] }));
+    expect(decoded!.setup.tileLabels).toEqual(labelled.tileLabels);
+    expect(decoded!.setup.npcs.map((npc) => npc.label)).toEqual(setup.npcs.map((_, index) => (index === 1 ? 'Knight ✓' : undefined)));
+    expect(decoded!.steps).toEqual([{ tick: 2, text: 'Go' }]);
+  });
+
+  it('leaves links without labels byte-for-byte as before', () => {
+    const plain = encodeSharedState({ setup, seed: 3, targetTile: null });
+    const withEmptyLabels = encodeSharedState({ setup: { ...setup, tileLabels: [] }, seed: 3, targetTile: null });
+    expect(withEmptyLabels).toBe(plain);
+    expect(decodeSharedState(plain)!.setup.tileLabels).toEqual([]);
+  });
+
+  it('rejects an NPC label for an NPC that does not exist', () => {
+    const linkFor = (npcLabels: unknown) => {
+      const payload = { v: 1, n: [[0, 0, 5, 10, 15, 8]], o: [], w: [], p: [], f: npcLabels, r: {}, t: null, s: 1 };
+      return btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    };
+    expect(decodeSharedState(linkFor([[0, 'x']]))!.setup.npcs[0].label).toBe('x');
+    expect(decodeSharedState(linkFor([[4, 'x']]))).toBeNull();
   });
 });

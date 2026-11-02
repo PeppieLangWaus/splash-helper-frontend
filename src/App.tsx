@@ -41,7 +41,7 @@ type View =
   | { name: 'dev' }
   | { name: 'gear' }
   | { name: 'gear-shared'; slug: string }
-  | { name: 'npc-walk' };
+  | { name: 'npc-walk'; guideName?: string; readOnly?: boolean };
 
 function viewToPath(view: View): string {
   switch (view.name) {
@@ -56,7 +56,9 @@ function viewToPath(view: View): string {
     case 'dev': return '/dev';
     case 'gear': return '/gear';
     case 'gear-shared': return `/gear/${encodeURIComponent(view.slug)}`;
-    case 'npc-walk': return '/tools/npc-walk';
+    case 'npc-walk':
+      if (view.readOnly) return window.location.pathname;
+      return view.guideName ? `/tools/npc-walk/guide-scene/${encodeURIComponent(view.guideName)}` : '/tools/npc-walk';
   }
 }
 
@@ -66,6 +68,14 @@ function pathToView(pathname: string): View {
 
   const gearSharedMatch = pathname.match(/^\/gear\/([^/]+)\/?$/);
   if (gearSharedMatch) return { name: 'gear-shared', slug: decodeURIComponent(gearSharedMatch[1]) };
+
+  const viewGuideMatch = pathname.match(/^\/tools\/npc-walk\/view\/guide\/([^/]+)\/?$/);
+  if (viewGuideMatch) return { name: 'npc-walk', guideName: decodeURIComponent(viewGuideMatch[1]), readOnly: true };
+
+  if (/^\/tools\/npc-walk\/view\/[^/]+\/?$/.test(pathname)) return { name: 'npc-walk', readOnly: true };
+
+  const guideSceneMatch = pathname.match(/^\/tools\/npc-walk\/guide-scene\/([^/]+)\/?$/);
+  if (guideSceneMatch) return { name: 'npc-walk', guideName: decodeURIComponent(guideSceneMatch[1]) };
 
   switch (pathname) {
     case '/login': return { name: 'login' };
@@ -406,7 +416,7 @@ function AppInner() {
         </div>
       </nav>
 
-      {introForView(view) && <InfoCorner key={view.name}>{introForView(view)}</InfoCorner>}
+      {!(view.name === 'npc-walk' && view.readOnly) && introForView(view) && <InfoCorner key={view.name}>{introForView(view)}</InfoCorner>}
 
       {view.name === 'active' && (
         <AllSplashersView onSelectUser={(username) => navigate({ name: 'user', username })} />
@@ -427,7 +437,7 @@ function AppInner() {
       {view.name === 'dev' && <DevSessionsPanel />}
       {view.name === 'gear' && <GearPickerView />}
       {view.name === 'gear-shared' && <GearPickerView initialSlug={view.slug} readOnly />}
-      {view.name === 'npc-walk' && <NpcWalkSimulatorView />}
+      {view.name === 'npc-walk' && <NpcWalkSimulatorView readOnly={view.readOnly} />}
     </div>
   );
 }
