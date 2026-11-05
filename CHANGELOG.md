@@ -10,9 +10,18 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-11-05
+### Added
+- NPC walk simulator: right-clicking the scene opens a menu with Set label / Edit label and Remove label (depending on whether the tile or NPC already has one), Walk here (when a player or NPC is selected; it follows the Path tool's tick and Walk now settings), Remove (the clicked object, or the selection when it is part of it) and Open door / Close door. Right-dragging still pans.
+- NPC walk simulator: Ctrl + Shift + click removes just what is under the pointer, leaving the rest of the selection alone.
+- NPC walk simulator: a label's border can be recoloured from the label editor in that menu, using a colour picker with an editable hex field and the five most recently used colours. Label colours are part of share links and saved scenes.
+
+### Changed
+- NPC walk simulator: Delete and the new remove actions no longer restart the run when nothing was removed (for example the last NPC, which cannot be removed).
+
 ## [0.49.0] - 2026-11-03
 ### Added
-- NPC walk simulator: tiles and NPCs can have labels. The new Label tool (Ctrl + 6) gives the clicked tile, or the NPC on it, the text from its settings; Shift + click labels the tile under an NPC, and clicking with empty text removes a label. The NPC settings also have a Label field. Labels of one or two characters are always shown, longer ones (up to 40 characters) appear when you hover the tile or NPC. Labels are part of share links and saved scenes, and are shown in the view-only pages too.
+- NPC walk simulator: tiles and NPCs can have labels. The new Label tool (Ctrl + 6) gives the clicked tile, or the NPC on it, the text from its settings; Shift + click labels the tile under an NPC, and clicking with empty text removes a label. The NPC settings also have a Label field. Labels of one or two characters are always shown inside their own tile (the text shrinks to fit, and an NPC's label sits along the bottom of its tile), longer ones (up to 40 characters) appear when you hover the tile or NPC. Labels are part of share links and saved scenes, and are shown in the view-only pages too.
 - NPC walk simulator: a scene chooses what its view-only page shows, set under View-only camera in the Guide steps and view panel: Fit the whole scene (the default), Follow a player (the player and how many tiles to show around them are configurable, 2 to 30) or Fixed tiles (typed in, or taken from what the editor shows with Use the tiles in view now). The choice is saved in share links and saved scenes. Dragging or scrolling in the view-only page overrides it, and a Reset view button brings it back. The editor itself still keeps the whole scene in view.
 - NPC walk simulator: saved scenes have a name and can be public or private (private by default), with a My scenes list to open, update or delete them. Admins can publish a scene as a guide scene, which opens at the fixed address /tools/npc-walk/guide-scene/<name>. Saving needs a login.
 

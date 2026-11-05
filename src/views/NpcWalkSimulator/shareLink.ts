@@ -15,6 +15,7 @@ import type { NpcSetup, PlayerSetup, SimulationSetup, TileLabel } from '../../si
 import type { Tile } from '../../simulator/tile';
 import { FIT_GUIDE_VIEW, MAX_FOLLOW_RADIUS, MIN_FOLLOW_RADIUS } from './guideView';
 import type { GuideView } from './guideView';
+import { hexToRgbNumber, rgbNumberToHex } from './labelColors';
 import { MAX_TILE_LABELS, normalizeLabel } from './labels';
 import { MAX_STEPS, MAX_STEP_TEXT_LENGTH, MAX_STEP_TICK, sortedSteps } from './sceneSteps';
 import type { SceneStep } from './sceneSteps';
@@ -32,6 +33,8 @@ const MAX_TICKS = 1_000_000;
 const MAX_SEED = 0xffffffff;
 const FOLLOW_VIEW_MODE = 1;
 const STATIC_VIEW_MODE = 2;
+const FIT_VIEW_MODE = 0;
+const MAX_RGB = 0xffffff;
 
 export interface SharedState {
   setup: SimulationSetup;
@@ -54,6 +57,7 @@ type PillarTuple = [x: number, y: number, corner: 0 | 1 | 2 | 3];
 type StepTuple = [tick: number, text: string];
 type TileLabelTuple = [x: number, y: number, text: string];
 type NpcLabelTuple = [npcIndex: number, text: string];
+type LabelColorTuples = { tiles: Array<[x: number, y: number, rgb: number]>; npcs: Array<[npcIndex: number, rgb: number]> };
 type GuideViewTuple =
   | [mode: typeof FOLLOW_VIEW_MODE, radius: number, playerIndex: number]
   | [mode: typeof STATIC_VIEW_MODE, minX: number, maxX: number, minY: number, maxY: number];
@@ -81,7 +85,8 @@ interface Payload {
   e?: StepTuple[];
   l?: TileLabelTuple[];
   f?: NpcLabelTuple[];
-  c?: GuideViewTuple;
+  c?: GuideViewTuple | [mode: typeof FIT_VIEW_MODE];
+  u?: LabelColorTuples;
   r: Partial<WalkRules>;
   t: TileTuple | null;
   s: number;
@@ -286,7 +291,7 @@ function writeBinaryPayload(payload: Payload): number[] {
     writer.signed(payload.t[1]);
   }
   writer.unsigned(payload.s);
-  const sectionSizes = [payload.a?.length, payload.m?.length, payload.h?.length, payload.k?.length, payload.q?.length, payload.i?.length, payload.e?.length, payload.l?.length, payload.f?.length, payload.c ? 1 : 0];
+  const sectionSizes = [payload.a?.length, payload.m?.length, payload.h?.length, payload.k?.length, payload.q?.length, payload.i?.length, payload.e?.length, payload.l?.length, payload.f?.length, payload.c ? 1 : 0, payload.u ? 1 : 0];
   const lastUsedSection = sectionSizes.reduce((last: number, size, index) => (size ? index : last), -1);
   if (lastUsedSection >= 0) writeActions(writer, payload.a ?? []);
   if (lastUsedSection >= 1) writeSwampbarkPlayers(writer, payload.m ?? []);
@@ -297,7 +302,8 @@ function writeBinaryPayload(payload: Payload): number[] {
   if (lastUsedSection >= 6) writeSteps(writer, payload.e ?? []);
   if (lastUsedSection >= 7) writeTileLabels(writer, payload.l ?? []);
   if (lastUsedSection >= 8) writeNpcLabels(writer, payload.f ?? []);
-  if (payload.c) writeGuideView(writer, payload.c);
+  if (payload.c ?? payload.u) writeGuideView(writer, payload.c ?? [FIT_VIEW_MODE]);
+  if (payload.u) writeLabelColors(writer, payload.u);
   return writer.bytes;
 }
 
@@ -341,8 +347,33 @@ function readTileLabels(reader: ByteReader): unknown[][] {
   return Array.from({ length: count }, () => [reader.signed(), reader.signed(), reader.text()]);
 }
 
-function writeGuideView(writer: ByteWriter, view: GuideViewTuple) {
+function writeLabelColors(writer: ByteWriter, colors: LabelColorTuples) {
+  writer.unsigned(colors.tiles.length);
+  for (const [x, y, rgb] of colors.tiles) {
+    writer.signed(x);
+    writer.signed(y);
+    writer.unsigned(rgb);
+  }
+  writer.unsigned(colors.npcs.length);
+  for (const [npcIndex, rgb] of colors.npcs) {
+    writer.unsigned(npcIndex);
+    writer.unsigned(rgb);
+  }
+}
+
+function readLabelColors(reader: ByteReader): unknown {
+  const tileCount = reader.unsigned();
+  if (tileCount > MAX_TILE_LABELS) throw new RangeError('Too many label colours in share link');
+  const tiles = Array.from({ length: tileCount }, () => [reader.signed(), reader.signed(), reader.unsigned()]);
+  const npcCount = reader.unsigned();
+  if (npcCount > MAX_NPCS) throw new RangeError('Too many NPC label colours in share link');
+  const npcs = Array.from({ length: npcCount }, () => [reader.unsigned(), reader.unsigned()]);
+  return { tiles, npcs };
+}
+
+function writeGuideView(writer: ByteWriter, view: GuideViewTuple | [mode: typeof FIT_VIEW_MODE]) {
   writer.unsigned(view[0]);
+  if (view[0] === FIT_VIEW_MODE) return;
   if (view[0] === FOLLOW_VIEW_MODE) {
     writer.unsigned(view[1]);
     writer.unsigned(view[2]);
@@ -353,6 +384,7 @@ function writeGuideView(writer: ByteWriter, view: GuideViewTuple) {
 
 function readGuideView(reader: ByteReader): unknown[] {
   const mode = reader.unsigned();
+  if (mode === FIT_VIEW_MODE) return [mode];
   if (mode === FOLLOW_VIEW_MODE) return [mode, reader.unsigned(), reader.unsigned()];
   if (mode === STATIC_VIEW_MODE) return [mode, reader.signed(), reader.signed(), reader.signed(), reader.signed()];
   throw new RangeError('Unknown guide view in share link');
@@ -361,6 +393,7 @@ function readGuideView(reader: ByteReader): unknown[] {
 function parseGuideView(value: unknown): GuideView | null {
   if (value === undefined) return FIT_GUIDE_VIEW;
   if (!Array.isArray(value)) return null;
+  if (value[0] === FIT_VIEW_MODE) return value.length === 1 ? FIT_GUIDE_VIEW : null;
   if (value[0] === FOLLOW_VIEW_MODE) {
     const [, radius, playerIndex] = value as unknown[];
     if (value.length !== 3 || !isIntegerInRange(radius, MIN_FOLLOW_RADIUS, MAX_FOLLOW_RADIUS) || !isIntegerInRange(playerIndex, 0, MAX_ITEMS)) return null;
@@ -405,6 +438,41 @@ function parseTileLabels(value: unknown): TileLabel[] | null {
     if (text !== '') labels.push({ x: item[0], y: item[1], text });
   }
   return labels;
+}
+
+function isRgb(value: unknown): value is number {
+  return isIntegerInRange(value, 0, MAX_RGB);
+}
+
+function parseLabelColors(
+  value: unknown,
+  tileLabels: TileLabel[],
+  npcs: NpcSetup[],
+): { tileLabels: TileLabel[]; npcs: NpcSetup[] } | null {
+  if (value === undefined) return { tileLabels, npcs };
+  if (typeof value !== 'object' || value === null) return null;
+  const { tiles, npcs: npcColors } = value as Record<string, unknown>;
+  if (!Array.isArray(tiles) || tiles.length > MAX_TILE_LABELS || !Array.isArray(npcColors) || npcColors.length > MAX_NPCS) return null;
+  const tileColors = new Map<string, string>();
+  for (const item of tiles) {
+    if (!isTuple(item, 3) || !isCoordinate(item[0]) || !isCoordinate(item[1]) || !isRgb(item[2])) return null;
+    tileColors.set(`${item[0]},${item[1]}`, rgbNumberToHex(item[2]));
+  }
+  const colorOfNpc = new Map<number, string>();
+  for (const item of npcColors) {
+    if (!isTuple(item, 2) || !isIntegerInRange(item[0], 0, npcs.length - 1) || !isRgb(item[1])) return null;
+    colorOfNpc.set(item[0], rgbNumberToHex(item[1]));
+  }
+  return {
+    tileLabels: tileLabels.map((label) => (tileColors.has(`${label.x},${label.y}`) ? { ...label, color: tileColors.get(`${label.x},${label.y}`) } : label)),
+    npcs: npcs.map((npc, index) => (npc.label && colorOfNpc.has(index) ? { ...npc, labelColor: colorOfNpc.get(index) } : npc)),
+  };
+}
+
+function labelColorTuples(setup: SimulationSetup): LabelColorTuples | undefined {
+  const tiles = (setup.tileLabels ?? []).flatMap((label): LabelColorTuples['tiles'] => (label.color ? [[label.x, label.y, hexToRgbNumber(label.color)]] : []));
+  const npcs = setup.npcs.flatMap((npc, index): LabelColorTuples['npcs'] => (npc.label && npc.labelColor ? [[index, hexToRgbNumber(npc.labelColor)]] : []));
+  return tiles.length + npcs.length === 0 ? undefined : { tiles, npcs };
 }
 
 function parseNpcLabels(value: unknown, npcs: NpcSetup[]): NpcSetup[] | null {
@@ -563,8 +631,9 @@ function readBinaryPayload(bytes: Uint8Array): Record<string, unknown> {
   const l = reader.isAtEnd ? undefined : readTileLabels(reader);
   const f = reader.isAtEnd ? undefined : readNpcLabels(reader);
   const c = reader.isAtEnd ? undefined : readGuideView(reader);
+  const u = reader.isAtEnd ? undefined : readLabelColors(reader);
   if (!reader.isAtEnd) throw new RangeError('Unexpected data after share link');
-  return { v: FORMAT_VERSION, n, o, w, d, g, j, p, a, m, h, k, q, i, e, l, f, c, r, t, s };
+  return { v: FORMAT_VERSION, n, o, w, d, g, j, p, a, m, h, k, q, i, e, l, f, c, u, r, t, s };
 }
 
 export function encodeSharedState({ setup, seed, targetTile, steps = [], guideView = FIT_GUIDE_VIEW }: SharedState): string {
@@ -631,6 +700,7 @@ export function encodeSharedState({ setup, seed, targetTile, steps = [], guideVi
     l: (setup.tileLabels ?? []).map((label): TileLabelTuple => [label.x, label.y, label.text]),
     f: setup.npcs.flatMap((npc, index): NpcLabelTuple[] => (npc.label ? [[index, npc.label]] : [])),
     c: guideViewTuple(guideView),
+    u: labelColorTuples(setup),
     r: rulesOverrides(rules),
     t: targetTile ? [targetTile.x, targetTile.y] : null,
     s: seed >>> 0,
@@ -894,7 +964,7 @@ export function decodeSharedState(encoded: string): SharedState | null {
     return null;
   }
   if (typeof payload !== 'object' || payload === null) return null;
-  const { v, n, o, w, d, g, j, p, a, m, h, k, q, i, e, l, f, c, r, t, s } = payload as Record<string, unknown>;
+  const { v, n, o, w, d, g, j, p, a, m, h, k, q, i, e, l, f, c, u, r, t, s } = payload as Record<string, unknown>;
   if (v !== FORMAT_VERSION || !isIntegerInRange(s, 0, MAX_SEED)) return null;
 
   const npcs = parseNpcs(n);
@@ -914,8 +984,9 @@ export function decodeSharedState(encoded: string): SharedState | null {
   const steps = parseSteps(e);
   const tileLabels = parseTileLabels(l);
   const labelledNpcs = targetedNpcs && parseNpcLabels(f, targetedNpcs);
+  const coloredLabels = tileLabels && labelledNpcs && parseLabelColors(u, tileLabels, labelledNpcs);
   const guideView = parseGuideView(c);
-  if (!tileLabels || !labelledNpcs || !steps || !guideView || !sequenced ||  !blockedTiles || !walls || !diagonalWalls || !doors || !diagonalDoors || !pillars || !rules) return null;
+  if (!coloredLabels || !steps || !guideView || !sequenced ||  !blockedTiles || !walls || !diagonalWalls || !doors || !diagonalDoors || !pillars || !rules) return null;
 
   let targetTile: Tile | null = null;
   if (t !== null && t !== undefined) {
@@ -925,7 +996,7 @@ export function decodeSharedState(encoded: string): SharedState | null {
   }
 
   return {
-    setup: { blockedTiles, walls, doors, diagonalWalls, diagonalDoors, pillars, tileLabels, npcs: labelledNpcs, players: sequenced.players, rules },
+    setup: { blockedTiles, walls, doors, diagonalWalls, diagonalDoors, pillars, tileLabels: coloredLabels.tileLabels, npcs: coloredLabels.npcs, players: sequenced.players, rules },
     seed: s,
     targetTile,
     steps: sortedSteps(steps),

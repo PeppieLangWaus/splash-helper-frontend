@@ -17,6 +17,7 @@ const WHEEL_LINE_HEIGHT_PX = 16;
 const LEFT_BUTTON = 0;
 const MIDDLE_BUTTON = 1;
 const RIGHT_BUTTON = 2;
+const CLICK_MOVE_TOLERANCE_PX = 4;
 
 interface Props {
   view: Omit<SimulationView, 'viewport' | 'zoom' | 'turns'>;
@@ -33,6 +34,7 @@ interface Props {
   isBrushTool: boolean;
   onBrushPreview: (line: BrushLine) => void;
   onBrushCommit: (line: BrushLine) => void;
+  onContextMenuRequest?: (target: PointerTarget, point: { x: number; y: number }) => void;
 }
 
 export interface PointerModifiers {
@@ -50,6 +52,8 @@ interface BrushDrag {
 }
 
 interface PanDrag {
+  button: number;
+  hasMoved: boolean;
   startX: number;
   startY: number;
   startPanX: number;
@@ -71,6 +75,7 @@ export default function SimulatorCanvas({
   isBrushTool,
   onBrushPreview,
   onBrushCommit,
+  onContextMenuRequest,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -174,6 +179,8 @@ export default function SimulatorCanvas({
     const wantsPan = event.button === MIDDLE_BUTTON || event.button === RIGHT_BUTTON;
     if (wantsPan) {
       panDragRef.current = {
+        button: event.button,
+        hasMoved: false,
         startX: event.clientX,
         startY: event.clientY,
         startPanX: camera.panX,
@@ -199,6 +206,7 @@ export default function SimulatorCanvas({
     onHoverTarget(targetUnderPointer(event));
     const pan = panDragRef.current;
     if (pan) {
+      if (Math.hypot(event.clientX - pan.startX, event.clientY - pan.startY) > CLICK_MOVE_TOLERANCE_PX) pan.hasMoved = true;
       onCameraChange({
         zoom: camera.zoom,
         panX: pan.startPanX + event.clientX - pan.startX,
@@ -216,6 +224,10 @@ export default function SimulatorCanvas({
   }
 
   function handlePointerUp(event: PointerEvent<HTMLCanvasElement>) {
+    const pan = panDragRef.current;
+    if (pan && pan.button === RIGHT_BUTTON && !pan.hasMoved && event.button === RIGHT_BUTTON) {
+      onContextMenuRequest?.(targetUnderPointer(event), { x: event.clientX, y: event.clientY });
+    }
     const brushDrag = brushDragRef.current;
     if (brushDrag) {
       const line = brushLineToPointer(brushDrag, event);

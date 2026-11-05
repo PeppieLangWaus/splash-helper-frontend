@@ -179,25 +179,38 @@ export function drawSimulation(ctx: CanvasRenderingContext2D, view: SimulationVi
   drawLabels(ctx, view);
 }
 
-const LABEL_FONT = 'bold 11px sans-serif';
-const LABEL_PADDING_X = 4;
-const LABEL_HEIGHT = 15;
+const LABEL_PADDING_X = 3;
+const LABEL_TILE_MARGIN = 1;
+
+interface LabelStyle {
+  fontPx: number;
+  height: number;
+  fitWidth: number | null;
+}
+
+const TOOLTIP_STYLE: LabelStyle = { fontPx: 11, height: 15, fitWidth: null };
+const TILE_LABEL_STYLE: LabelStyle = { fontPx: 11, height: 14, fitWidth: CELL_SIZE - 2 * LABEL_TILE_MARGIN };
+const NPC_LABEL_STYLE: LabelStyle = { fontPx: 9, height: 11, fitWidth: CELL_SIZE - 2 * LABEL_TILE_MARGIN };
+const NPC_LABEL_OFFSET_Y = CELL_SIZE / 2 - NPC_LABEL_STYLE.height / 2 - LABEL_TILE_MARGIN;
 
 interface PlacedLabel {
   text: string;
   anchor: Tile;
   footprintTiles: Tile[];
-  placement: 'centre' | 'below';
+  style: LabelStyle;
+  screenOffsetY: number;
+  borderColor: string | undefined;
 }
 
 function placedLabels(view: SimulationView): PlacedLabel[] {
   const tileLabels = (view.setup.tileLabels ?? []).map(
-    (label): PlacedLabel => ({ text: label.text, anchor: label, footprintTiles: [label], placement: 'centre' }),
+    (label): PlacedLabel => ({ text: label.text, anchor: label, footprintTiles: [label], style: TILE_LABEL_STYLE, screenOffsetY: 0, borderColor: label.color }),
   );
   const npcLabels = view.simulation.npcs.flatMap((npc): PlacedLabel[] => {
     const text = view.setup.npcs[npc.index]?.label;
     if (!text || isNpcDespawned(npc)) return [];
-    return [{ text, anchor: npc.tile, footprintTiles: footprint(npc.tile, npc.size), placement: 'below' }];
+    const borderColor = view.setup.npcs[npc.index]?.labelColor;
+    return [{ text, anchor: npc.tile, footprintTiles: footprint(npc.tile, npc.size), style: NPC_LABEL_STYLE, screenOffsetY: NPC_LABEL_OFFSET_Y, borderColor }];
   });
   return [...tileLabels, ...npcLabels].filter((label) => normalizeLabel(label.text) !== '');
 }
@@ -211,22 +224,34 @@ function inUprightFrame(ctx: CanvasRenderingContext2D, turns: QuarterTurns, x: n
   ctx.restore();
 }
 
+/** The largest font up to `style.fontPx` whose text still fits `style.fitWidth` between its padding. */
+function fittedFontPx(ctx: CanvasRenderingContext2D, text: string, style: LabelStyle): number {
+  ctx.font = `bold ${style.fontPx}px sans-serif`;
+  if (style.fitWidth === null) return style.fontPx;
+  const available = style.fitWidth - 2 * LABEL_PADDING_X;
+  const natural = ctx.measureText(text).width;
+  return natural <= available ? style.fontPx : (style.fontPx * available) / natural;
+}
+
 function drawLabelPill(
   ctx: CanvasRenderingContext2D,
   turns: QuarterTurns,
   text: string,
   [x, y]: [number, number],
   screenOffsetY: number,
+  style: LabelStyle,
   isTooltip: boolean,
+  borderColor: string | undefined,
 ): void {
-  ctx.font = LABEL_FONT;
-  const width = Math.max(LABEL_HEIGHT, ctx.measureText(text).width + LABEL_PADDING_X * 2);
+  const fontPx = fittedFontPx(ctx, text, style);
+  ctx.font = `bold ${fontPx}px sans-serif`;
+  const width = Math.max(style.height, ctx.measureText(text).width + LABEL_PADDING_X * 2);
   inUprightFrame(ctx, turns, x, y, () => {
     ctx.fillStyle = isTooltip ? colors.panel : 'rgba(21, 17, 13, 0.82)';
-    ctx.strokeStyle = isTooltip ? colors.accentText : colors.borderStrong;
+    ctx.strokeStyle = borderColor ?? (isTooltip ? colors.accentText : colors.borderStrong);
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(-width / 2, screenOffsetY - LABEL_HEIGHT / 2, width, LABEL_HEIGHT, 4);
+    ctx.roundRect(-width / 2, screenOffsetY - style.height / 2, width, style.height, 3);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = colors.text;
@@ -240,14 +265,13 @@ function drawLabels(ctx: CanvasRenderingContext2D, view: SimulationView): void {
   const labels = placedLabels(view);
   const { hoverTile, turns } = view;
   for (const label of labels) {
-    if (!isShownAlways(normalizeLabel(label.text))) continue;
-    const offset = label.placement === 'below' ? CELL_SIZE * 0.62 : 0;
-    drawLabelPill(ctx, turns, normalizeLabel(label.text), geometry.centre(label.anchor), offset, false);
+    const text = normalizeLabel(label.text);
+    if (isShownAlways(text)) drawLabelPill(ctx, turns, text, geometry.centre(label.anchor), label.screenOffsetY, label.style, false, label.borderColor);
   }
   if (!hoverTile) return;
   const hovered = labels.find((label) => !isShownAlways(normalizeLabel(label.text)) && label.footprintTiles.some((tile) => sameTile(tile, hoverTile)));
   if (!hovered) return;
-  drawLabelPill(ctx, turns, normalizeLabel(hovered.text), geometry.centre(hoverTile), -CELL_SIZE * 0.85, true);
+  drawLabelPill(ctx, turns, normalizeLabel(hovered.text), geometry.centre(hoverTile), -CELL_SIZE * 0.85, TOOLTIP_STYLE, true, hovered.borderColor);
 }
 
 const SELECTION_COLOR = '#38bdf8';

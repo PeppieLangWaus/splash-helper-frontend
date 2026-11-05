@@ -63,3 +63,23 @@ describe('npc labels', () => {
     expect(withNpcLabel(labelled, 0, 'a')).toBe(labelled);
   });
 });
+
+describe('label colours', () => {
+  it('sets, keeps and clears a tile label colour', () => {
+    const coloured = withTileLabel(setup, { x: 1, y: 1 }, 'Bank', '#FF0000');
+    expect(coloured.tileLabels).toEqual([{ x: 1, y: 1, text: 'Bank', color: '#ff0000' }]);
+    expect(withTileLabel(coloured, { x: 1, y: 1 }, 'Vault').tileLabels?.[0].color).toBe('#ff0000');
+    expect(withTileLabel(coloured, { x: 1, y: 1 }, 'Bank', null).tileLabels).toEqual([{ x: 1, y: 1, text: 'Bank' }]);
+    expect(withTileLabel(coloured, { x: 1, y: 1 }, 'Bank', '#ff0000')).toBe(coloured);
+    expect(withTileLabel(coloured, { x: 1, y: 1 }, 'Bank', 'nonsense')).toBe(coloured);
+  });
+
+  it('sets and clears an NPC label colour, dropping it with the label', () => {
+    const coloured = withNpcLabel(setup, 0, 'Knight', '#00ff00');
+    expect(coloured.npcs[0]).toMatchObject({ label: 'Knight', labelColor: '#00ff00' });
+    expect(withNpcLabel(coloured, 0, 'Sticky').npcs[0].labelColor).toBe('#00ff00');
+    expect('labelColor' in withNpcLabel(coloured, 0, 'Knight', null).npcs[0]).toBe(false);
+    const removed = withNpcLabel(coloured, 0, '');
+    expect('label' in removed.npcs[0] || 'labelColor' in removed.npcs[0]).toBe(false);
+  });
+});

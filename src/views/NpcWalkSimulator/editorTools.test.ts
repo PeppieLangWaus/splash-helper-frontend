@@ -22,6 +22,8 @@ import {
   withoutPlayerAction,
   withPillar,
   withoutPillar,
+  isDoorTargetOpen,
+  withDoorTargetToggled,
 } from './editorTools';
 import type { PointerTarget } from './pointerTarget';
 
@@ -502,5 +504,34 @@ describe('pillars', () => {
   it('applyEditorTool stores the pointer target corner directly, not a canonicalized one', () => {
     const placed = applyEditorTool(empty, 'pillar', target({ tile: { x: 4, y: 3 }, nearestCorner: 'sw' }));
     expect(placed.pillars).toEqual([{ x: 4, y: 3, corner: 'sw' }]);
+  });
+});
+
+describe('door toggling by target', () => {
+  const doorSetup: SimulationSetup = {
+    blockedTiles: [],
+    npcs: [{ spawn: { x: 0, y: 0 } }],
+    players: [],
+    doors: [{ x: 2, y: 2, side: 'east', open: false }],
+    diagonalDoors: [{ x: 5, y: 5, orientation: 'slash', open: true }],
+  };
+
+  it('reads and flips an edge door', () => {
+    const target = { kind: 'edge' as const, door: { x: 2, y: 2, side: 'east' as const } };
+    expect(isDoorTargetOpen(doorSetup, target)).toBe(false);
+    const opened = withDoorTargetToggled(doorSetup, target);
+    expect(isDoorTargetOpen(opened, target)).toBe(true);
+    expect(isDoorTargetOpen(withDoorTargetToggled(opened, target), target)).toBe(false);
+  });
+
+  it('reads and flips a diagonal door', () => {
+    const target = { kind: 'diagonal' as const, tile: { x: 5, y: 5 } };
+    expect(isDoorTargetOpen(doorSetup, target)).toBe(true);
+    expect(isDoorTargetOpen(withDoorTargetToggled(doorSetup, target), target)).toBe(false);
+  });
+
+  it('leaves the setup alone when there is no such door', () => {
+    expect(withDoorTargetToggled(doorSetup, { kind: 'diagonal', tile: { x: 9, y: 9 } })).toBe(doorSetup);
+    expect(withDoorTargetToggled(doorSetup, { kind: 'edge', door: { x: 9, y: 9, side: 'north' } })).toBe(doorSetup);
   });
 });

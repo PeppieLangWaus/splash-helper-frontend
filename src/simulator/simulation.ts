@@ -95,10 +95,12 @@ export interface NpcSetup {
   targetPlayerId?: number;
   actions?: NpcAction[];
   label?: string;
+  labelColor?: string;
 }
 
 export interface TileLabel extends Tile {
   text: string;
+  color?: string;
 }
 
 export interface SimulationSetup {

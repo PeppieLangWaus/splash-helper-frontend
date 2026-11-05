@@ -24,6 +24,8 @@ export const SHORTCUT_SECTIONS: ReadonlyArray<ShortcutSection> = [
       { keys: 'Ctrl + click', action: 'Select or deselect what is under the pointer' },
       { keys: 'Shift + click', action: 'Player tools: add a player on top of an existing one. Label tool: label the tile under an NPC' },
       { keys: 'Click NPC, then player', action: 'NPC Target: make that NPC continually chase the player' },
+      { keys: 'Ctrl + Shift + click', action: 'Remove what is under the pointer (not the whole selection)' },
+      { keys: 'Right click', action: 'Menu: set or edit a label, walk the selection here, remove, open or close a door' },
       { keys: 'Delete', action: 'Delete the selection' },
       { keys: 'Ctrl + Z', action: 'Undo the last scene edit' },
       { keys: 'Ctrl + Y', action: 'Redo (Ctrl + Shift + Z also works)' },

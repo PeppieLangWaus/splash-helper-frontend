@@ -54,6 +54,23 @@ export function findDoorTargetAt(setup: SimulationSetup, target: PointerTarget):
   return diagonal ? { kind: 'diagonal', tile: { x: diagonal.x, y: diagonal.y } } : null;
 }
 
+export function isDoorTargetOpen(setup: SimulationSetup, target: DoorTarget): boolean {
+  if (target.kind === 'edge') return (setup.doors ?? []).some((door) => sameEdge(door, target.door) && door.open);
+  return (setup.diagonalDoors ?? []).some((door) => sameTile(door, target.tile) && door.open);
+}
+
+/** Swings the door to the other state; the same setup comes back when there is no such door. */
+export function withDoorTargetToggled(setup: SimulationSetup, target: DoorTarget): SimulationSetup {
+  if (target.kind === 'edge') {
+    const doors = setup.doors ?? [];
+    if (!doors.some((door) => sameEdge(door, target.door))) return setup;
+    return { ...setup, doors: doors.map((door) => (sameEdge(door, target.door) ? { ...door, open: !door.open } : door)) };
+  }
+  const diagonalDoors = setup.diagonalDoors ?? [];
+  if (!diagonalDoors.some((door) => sameTile(door, target.tile))) return setup;
+  return { ...setup, diagonalDoors: diagonalDoors.map((door) => (sameTile(door, target.tile) ? { ...door, open: !door.open } : door)) };
+}
+
 export function findNpcIndexAt(setup: SimulationSetup, tile: Tile): number | null {
   const index = setup.npcs.findIndex((npc) => sameTile(npc.start ?? npc.spawn, tile));
   return index === -1 ? null : index;

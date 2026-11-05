@@ -462,4 +462,21 @@ describe('decoding bad links', () => {
     expect(decodeSharedState(linkFor([[0, 'x']]))!.setup.npcs[0].label).toBe('x');
     expect(decodeSharedState(linkFor([[4, 'x']]))).toBeNull();
   });
+
+  it('round-trips label colours, with or without a guide view', () => {
+    const coloured: SimulationSetup = {
+      ...setup,
+      tileLabels: [
+        { x: 1, y: 2, text: 'A', color: '#ff8800' },
+        { x: -3, y: 4, text: 'Bank' },
+      ],
+      npcs: setup.npcs.map((npc, index) => (index === 1 ? { ...npc, label: 'Knight', labelColor: '#0a0b0c' } : npc)),
+    };
+    for (const guideView of [undefined, { mode: 'follow' as const, radius: 5, playerIndex: 0 }]) {
+      const decoded = decodeSharedState(encodeSharedState({ setup: coloured, seed: 3, targetTile: null, guideView }));
+      expect(decoded!.setup.tileLabels).toEqual(coloured.tileLabels);
+      expect(decoded!.setup.npcs.map((npc) => npc.labelColor)).toEqual(setup.npcs.map((_, index) => (index === 1 ? '#0a0b0c' : undefined)));
+      expect(decoded!.guideView).toEqual(guideView ?? { mode: 'fit' });
+    }
+  });
 });

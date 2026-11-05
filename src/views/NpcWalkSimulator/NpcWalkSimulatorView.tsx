@@ -40,6 +40,7 @@ import type { DiagonalSwing, DoorTarget } from '../../simulator/grid';
 import {
   applyEditorTool,
   findDoorTargetAt,
+  isDoorTargetOpen,
   nextDiagonalSwing,
   nextDoorSwing,
   withDiagonalDoors,
@@ -50,6 +51,7 @@ import {
   withNpcTarget,
   withPlayerAttack,
   withoutNpc,
+  withDoorTargetToggled,
   withWalls,
 } from './editorTools';
 import { loadDisplaySettings, saveDisplaySettings, withoutOverlaysAt } from './displaySettings';
@@ -72,7 +74,10 @@ import {
 } from './selection';
 import type { Selectable, TileRect } from './selection';
 import { describeEvent } from './eventLog';
-import { withNpcLabel, withTileLabel } from './labels';
+import { tileLabelEntryAt, withNpcLabel, withTileLabel, withoutTileLabel } from './labels';
+import { contextMenuActions } from './contextMenu';
+import SimulatorContextMenu from './SimulatorContextMenu';
+import type { EditableLabel, PlainContextMenuAction } from './SimulatorContextMenu';
 import { PanelCard, PanelToggle } from './FloatingPanel';
 import type { PointerTarget } from './pointerTarget';
 import SimulatorCanvas from './SimulatorCanvas';
@@ -113,6 +118,11 @@ const INITIAL_SETUP: SimulationSetup = {
 type PanelId = 'rules' | 'sequence' | 'steps' | 'view' | 'live' | 'heatmap' | 'despawn' | 'log' | 'share' | 'shortcuts';
 
 type DragState = { kind: 'marquee'; from: Tile; additive: boolean } | { kind: 'move'; item: Selectable; hasMoved: boolean };
+
+interface ContextMenuState {
+  point: { x: number; y: number };
+  target: PointerTarget;
+}
 
 const MAX_UNDO_STEPS = 100;
 
@@ -369,6 +379,8 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
   const [isPickingTarget, setIsPickingTarget] = useState(false);
   const [openPanels, setOpenPanels] = useState<ReadonlySet<PanelId>>(new Set());
   const [labelText, setLabelText] = useState('');
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
 
   const rules = { ...DEFAULT_WALK_RULES, ...setup.rules };
   const activeNpcIndex = Math.min(selectedNpcIndex, setup.npcs.length - 1);
@@ -540,6 +552,26 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     rebuild(nextSetup, seed);
   }
 
+  function walkSelectionTo(tile: Tile) {
+    const walkers = selection.filter((item) => item.kind === 'npc' || item.kind === 'player');
+    const walk = { tick: pathTick, type: 'walk' as const, to: tile };
+    let nextSetup = setup;
+    let scheduledAny = false;
+    for (const walker of walkers) {
+      if (walker.kind === 'player' && walkNow) {
+        sendPlayerTo(simulation, walker.index, tile);
+        setFrame((previous) => previous + 1);
+        continue;
+      }
+      const scheduled = walker.kind === 'npc' ? withNpcAction(nextSetup, walker.index, walk) : withPlayerAction(nextSetup, walker.index, walk);
+      scheduledAny ||= scheduled !== nextSetup;
+      nextSetup = scheduled;
+    }
+    if (!scheduledAny) return;
+    setPathTick(pathTick + 1);
+    rebuild(nextSetup, seed);
+  }
+
   function playerIndexAt(tile: Tile): number | null {
     const index = positions.playerTiles.findIndex((candidate) => sameTile(candidate, tile));
     return index === -1 ? null : index;
@@ -583,6 +615,11 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     }
     if (isDragContinuation && continueDrag(target)) return;
     if (isDragContinuation && (modifiers.ctrl || !paintsOnDrag(tool))) return;
+
+    if (modifiers.ctrl && modifiers.shift) {
+      removeUnderPointer(target);
+      return;
+    }
 
     if (tool === 'select' || modifiers.ctrl) {
       startSelectClick(target, modifiers.ctrl);
@@ -697,16 +734,99 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     rebuild(nextSetup, seed);
   }
 
-  function deleteSelection() {
-    if (selection.length === 0) return;
-    const nextSetup = deleteSelectables(setup, selection);
+  function removeItems(items: Selectable[]) {
+    const nextSetup = deleteSelectables(setup, items);
+    const removedSomething =
+      nextSetup.npcs.length !== setup.npcs.length ||
+      nextSetup.players.length !== setup.players.length ||
+      items.some((item) => item.kind !== 'npc' && item.kind !== 'spawn' && item.kind !== 'player' && !selectableExists(nextSetup, item));
+    if (!removedSomething) return;
     if (nextSetup.npcs.length !== setup.npcs.length) {
-      const removedNpcIndices = selection.flatMap((item) => (item.kind === 'npc' ? [item.index] : []));
+      const removedNpcIndices = items.flatMap((item) => (item.kind === 'npc' ? [item.index] : []));
       setNpcOverlays((previous) => withoutOverlaysAt(previous, removedNpcIndices));
     }
     if (nextSetup.players.length !== setup.players.length) setSelectedPlayerId(null);
-    if (nextSetup !== setup) rebuild(nextSetup, seed, []);
-    else setSelection([]);
+    const shiftsIndices = items.some((item) => item.kind === 'npc' || item.kind === 'player');
+    rebuild(nextSetup, seed, shiftsIndices ? [] : undefined);
+  }
+
+  function deleteSelection() {
+    if (selection.length === 0) return;
+    removeItems(selection);
+    setSelection([]);
+  }
+
+  function removeUnderPointer(target: PointerTarget) {
+    const hit = selectableAt(setup, positions, target);
+    if (hit) {
+      removeItems([hit]);
+      return;
+    }
+    const nextSetup = withoutTileLabel(setup, target.tile);
+    if (nextSetup !== setup) rebuild(nextSetup, seed);
+  }
+
+  function openContextMenu(target: PointerTarget, point: { x: number; y: number }) {
+    const hit = selectableAt(setup, positions, target);
+    const isCreature = hit?.kind === 'npc' || hit?.kind === 'player';
+    if (hit && isCreature && !includesSelectable(selection, hit)) selectItems([hit]);
+    setContextMenu({ point, target });
+  }
+
+  const contextMenuView = (() => {
+    if (!contextMenu) return null;
+    const { target } = contextMenu;
+    const hit = selectableAt(setup, positions, target);
+    const removable = hit ? (includesSelectable(selection, hit) ? selection : [hit]) : selection;
+    const npcHere = npcIndexAt(target.tile);
+    const label: EditableLabel | null =
+      npcHere !== null
+        ? setup.npcs[npcHere].label
+          ? { text: setup.npcs[npcHere].label ?? '', color: setup.npcs[npcHere].labelColor ?? null }
+          : null
+        : (() => {
+            const entry = tileLabelEntryAt(setup, target.tile);
+            return entry ? { text: entry.text, color: entry.color ?? null } : null;
+          })();
+    const doorTarget = findDoorTargetAt(setup, target);
+    const actions = contextMenuActions({
+      hasLabel: label !== null,
+      canWalk: selection.some((item) => item.kind === 'npc' || item.kind === 'player'),
+      hasRemovable: removable.length > 0,
+      doorIsOpen: doorTarget ? isDoorTargetOpen(setup, doorTarget) : null,
+    });
+    return { actions, label, removable, npcHere, doorTarget };
+  })();
+
+  function runContextMenuAction(action: PlainContextMenuAction) {
+    if (!contextMenu || !contextMenuView) return;
+    const { target } = contextMenu;
+    const { removable, npcHere, doorTarget } = contextMenuView;
+    setContextMenu(null);
+    switch (action) {
+      case 'walk-here':
+        walkSelectionTo(target.tile);
+        break;
+      case 'remove':
+        removeItems(removable);
+        setSelection((previous) => previous.filter((item) => !includesSelectable(removable, item)));
+        break;
+      case 'remove-label':
+        rebuild(npcHere !== null ? withNpcLabel(setup, npcHere, '') : withoutTileLabel(setup, target.tile), seed);
+        break;
+      case 'open-door':
+      case 'close-door':
+        if (doorTarget) rebuild(withDoorTargetToggled(setup, doorTarget), seed);
+        break;
+    }
+  }
+
+  function applyContextMenuLabel(text: string, color: string | null) {
+    if (!contextMenu || !contextMenuView) return;
+    const { npcHere } = contextMenuView;
+    setContextMenu(null);
+    const labelled = npcHere !== null ? withNpcLabel(setup, npcHere, text, color) : withTileLabel(setup, contextMenu.target.tile, text, color);
+    if (labelled !== setup) rebuild(labelled, seed);
   }
 
   function rotate() {
@@ -1206,6 +1326,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
         isBrushTool={isBrushSceneTool(tool)}
         onBrushPreview={setBrushPreview}
         onBrushCommit={commitBrush}
+        onContextMenuRequest={openContextMenu}
         view={{
           simulation,
           setup,
@@ -1290,7 +1411,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
         }}
       >
         <Hint>
-          Scroll to zoom · right or middle drag to pan · Ctrl + click selects · Del deletes the selection · ? lists every shortcut
+          Scroll to zoom · right or middle drag to pan · Ctrl + click selects · Ctrl + Shift + click removes · right click opens a menu · Del deletes the selection · ? lists every shortcut
           {hoverTarget ? ` · ${describeHoveredTile(hoverTarget.tile, heatmap)}` : ''}
         </Hint>
       </div>
@@ -1337,6 +1458,18 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
       <div style={{ position: 'absolute', right: 76, bottom: 12, pointerEvents: 'none' }}>
         {timeControls}
       </div>
+
+      {contextMenu && contextMenuView && (
+        <SimulatorContextMenu
+          x={contextMenu.point.x}
+          y={contextMenu.point.y}
+          actions={contextMenuView.actions}
+          label={contextMenuView.label}
+          onAction={runContextMenuAction}
+          onApplyLabel={applyContextMenuLabel}
+          onClose={closeContextMenu}
+        />
+      )}
     </div>
   );
 }
