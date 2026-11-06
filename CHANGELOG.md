@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.50.2] - 2026-11-06
+### Changed
+- NPC walk simulator: the right-click menu now closes when the pointer moves away from it.
+
 ## [0.50.1] - 2026-11-06
 ### Fixed
 - NPC walk simulator: the floating panels on the left now stack in a scrollable column instead of running off the screen when several are open.

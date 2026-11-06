@@ -11,6 +11,7 @@ import { fieldInputStyle } from './settingsHelpers';
 
 const VIEWPORT_MARGIN = 8;
 const SWATCH_SIZE = 22;
+const LEAVE_MARGIN_PX = 48;
 const DEFAULT_BORDER_COLOR = colors.borderStrong;
 
 export type PlainContextMenuAction = Exclude<ContextMenuAction, 'set-label' | 'edit-label'>;
@@ -193,6 +194,23 @@ export default function SimulatorContextMenu({ x, y, actions, label, onAction, o
       window.removeEventListener('blur', onClose);
     };
   }, [onClose]);
+
+  useEffect(() => {
+    if (isEditingLabel) return;
+    function closeWhenPointerLeaves(event: PointerEvent) {
+      const menu = menuRef.current;
+      if (!menu) return;
+      const bounds = menu.getBoundingClientRect();
+      const isNear =
+        event.clientX >= bounds.left - LEAVE_MARGIN_PX &&
+        event.clientX <= bounds.right + LEAVE_MARGIN_PX &&
+        event.clientY >= bounds.top - LEAVE_MARGIN_PX &&
+        event.clientY <= bounds.bottom + LEAVE_MARGIN_PX;
+      if (!isNear) onClose();
+    }
+    window.addEventListener('pointermove', closeWhenPointerLeaves);
+    return () => window.removeEventListener('pointermove', closeWhenPointerLeaves);
+  }, [isEditingLabel, onClose]);
 
   function choose(action: ContextMenuAction) {
     if (action === 'set-label' || action === 'edit-label') setIsEditingLabel(true);
