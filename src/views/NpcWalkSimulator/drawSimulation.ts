@@ -31,6 +31,13 @@ function fillUprightText(ctx: CanvasRenderingContext2D, turns: QuarterTurns, tex
 const ACTIVE_REGION_MARGIN = 10;
 const MIN_TILE_PIXELS_FOR_GRID_LINES = 4;
 const OBSTACLE_COLOR = '#5c4a38';
+
+export interface ObstacleStyle {
+  fill: string;
+  previewFill: string;
+}
+
+export const DEFAULT_OBSTACLE_STYLE: ObstacleStyle = { fill: OBSTACLE_COLOR, previewFill: OBSTACLE_COLOR };
 const WALL_COLOR = '#e0b97a';
 const LOW_BARRIER_COLOR = '#b7a98a';
 const DOOR_COLOR = '#d9822b';
@@ -86,6 +93,7 @@ export interface SimulationView {
   selectedNpcIndex: number;
   targetTile: Tile | null;
   map: MapLayer | null;
+  obstacleStyle: ObstacleStyle;
   viewport: WorldViewport;
   zoom: number;
   turns: QuarterTurns;
@@ -137,7 +145,7 @@ export function drawSimulation(ctx: CanvasRenderingContext2D, view: SimulationVi
   if (view.showHeatmap && view.heatmap) drawHeatmap(ctx, view.heatmap);
   drawGridLines(ctx, view, regions);
 
-  ctx.fillStyle = OBSTACLE_COLOR;
+  ctx.fillStyle = view.obstacleStyle.fill;
   for (const obstacle of setup.blockedTiles) ctx.fillRect(left(obstacle), top(obstacle), CELL_SIZE, CELL_SIZE);
 
   if (view.showBlockFlags) {
@@ -494,8 +502,8 @@ function fillBlockedTile(ctx: CanvasRenderingContext2D, tile: Tile, alpha: numbe
   ctx.fillRect(geometry.left(tile), geometry.top(tile), CELL_SIZE, CELL_SIZE);
 }
 
-function drawSolidObstacle(ctx: CanvasRenderingContext2D, tile: Tile): void {
-  ctx.fillStyle = OBSTACLE_COLOR;
+function drawSolidObstacle(ctx: CanvasRenderingContext2D, tile: Tile, fill: string): void {
+  ctx.fillStyle = fill;
   ctx.fillRect(geometry.left(tile), geometry.top(tile), CELL_SIZE, CELL_SIZE);
 }
 
@@ -661,7 +669,7 @@ function drawBrushPreview(ctx: CanvasRenderingContext2D, view: SimulationView): 
   }
   if (view.pillarHoverPreview) drawPillars(ctx, [view.pillarHoverPreview], 0.55);
   if (view.obstacleHoverTile) {
-    if (view.map) drawSolidObstacle(ctx, view.obstacleHoverTile);
+    if (view.map) drawSolidObstacle(ctx, view.obstacleHoverTile, view.obstacleStyle.previewFill);
     else fillBlockedTile(ctx, view.obstacleHoverTile, 0.55);
   }
 }

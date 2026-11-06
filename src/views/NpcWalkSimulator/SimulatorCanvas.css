@@ -1,0 +1,13 @@
+/* Obstacles are painted on the canvas, so they take their colours from these custom properties,
+   read from the canvas element each time the scene is drawn. Any CSS colour works, including
+   rgba() for see-through obstacles. */
+.simulator-canvas {
+    --simulator-obstacle-fill: #5c4a38;
+    --simulator-obstacle-preview-fill: #5c4a38;
+}
+
+/* Added alongside .simulator-canvas while the Game map switch is on. */
+.simulator-canvas--game-map {
+    --simulator-obstacle-fill: #5c4a38;
+    --simulator-obstacle-preview-fill: #5c4a38;
+}

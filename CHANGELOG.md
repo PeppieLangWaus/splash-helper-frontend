@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.51.2] - 2026-11-06
+### Added
+- NPC walk simulator: the scene canvas gets a `simulator-canvas--game-map` class while the Game map is on, and obstacles take their fill from the `--simulator-obstacle-fill` and `--simulator-obstacle-preview-fill` custom properties in `SimulatorCanvas.css`, so their look can be changed from CSS.
+
 ## [0.51.1] - 2026-11-06
 ### Fixed
 - NPC walk simulator: with the Game map on, the area around each NPC is no longer tinted (overlapping NPCs used to darken the map more and more), and the obstacle preview is drawn solid instead of see-through.

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent, RefObject } from 'react';
 import { fitCamera, rotationMatrix, screenToWorld, turnsForTop, visibleWorldBounds, zoomCameraAt, zoomLimits } from './camera';
 import type { Camera, CompassDirection } from './camera';
-import { drawSimulation } from './drawSimulation';
+import { DEFAULT_OBSTACLE_STYLE, drawSimulation } from './drawSimulation';
+import type { ObstacleStyle } from './drawSimulation';
 import { subscribeToMapImageLoads } from './mapLayer';
 import type { SimulationView } from './drawSimulation';
 import { visibleTileBounds, worldRectOfTiles } from './guideView';
@@ -12,6 +13,7 @@ import type { TileBounds } from '../../simulator/tile';
 import { EMPTY_BRUSH_LINE, brushLine, isEmptyBrushLine, vertexFromWorldPoint } from './wallLine';
 import type { BrushLine, Vertex } from './wallLine';
 import { colors } from '../../theme';
+import './SimulatorCanvas.css';
 
 const WHEEL_ZOOM_SPEED = 0.0015;
 const WHEEL_LINE_HEIGHT_PX = 16;
@@ -21,7 +23,7 @@ const RIGHT_BUTTON = 2;
 const CLICK_MOVE_TOLERANCE_PX = 4;
 
 interface Props {
-  view: Omit<SimulationView, 'viewport' | 'zoom' | 'turns'>;
+  view: Omit<SimulationView, 'viewport' | 'zoom' | 'turns' | 'obstacleStyle'>;
   top: CompassDirection;
   frame: number;
   focusBounds: TileBounds;
@@ -45,6 +47,13 @@ export interface PointerModifiers {
 
 function modifiersOf(event: PointerEvent<HTMLCanvasElement>): PointerModifiers {
   return { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey };
+}
+
+function obstacleStyleOf(canvas: HTMLCanvasElement): ObstacleStyle {
+  const styles = getComputedStyle(canvas);
+  const fill = styles.getPropertyValue('--simulator-obstacle-fill').trim() || DEFAULT_OBSTACLE_STYLE.fill;
+  const previewFill = styles.getPropertyValue('--simulator-obstacle-preview-fill').trim() || fill;
+  return { fill, previewFill };
 }
 
 interface BrushDrag {
@@ -167,6 +176,7 @@ export default function SimulatorCanvas({
       ...view,
       zoom: camera.zoom,
       turns,
+      obstacleStyle: obstacleStyleOf(canvas),
       viewport: visibleWorldBounds(camera, size.width, size.height, turns),
     });
   }, [view, frame, camera, size, turns, mapImagesLoaded]);
@@ -269,6 +279,7 @@ export default function SimulatorCanvas({
     <div ref={containerRef} style={{ position: 'absolute', inset: 0 }}>
       <canvas
         ref={canvasRef}
+        className={view.map ? 'simulator-canvas simulator-canvas--game-map' : 'simulator-canvas'}
         width={Math.round(size.width * (window.devicePixelRatio || 1))}
         height={Math.round(size.height * (window.devicePixelRatio || 1))}
         onPointerDown={handlePointerDown}
