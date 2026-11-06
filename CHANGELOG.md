@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.50.1] - 2026-11-06
+### Fixed
+- NPC walk simulator: the floating panels on the left now stack in a scrollable column instead of running off the screen when several are open.
+
 ## [0.50.0] - 2026-11-05
 ### Added
 - NPC walk simulator: right-clicking the scene opens a menu with Set label / Edit label and Remove label (depending on whether the tile or NPC already has one), Walk here (when a player or NPC is selected; it follows the Path tool's tick and Walk now settings), Remove (the clicked object, or the selection when it is part of it) and Open door / Close door. Right-dragging still pans.

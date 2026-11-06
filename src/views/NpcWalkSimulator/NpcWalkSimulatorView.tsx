@@ -1360,10 +1360,13 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
           position: 'absolute',
           top: 58,
           left: 12,
+          bottom: 96,
           display: 'flex',
-          flexDirection: 'row',
+          flexDirection: 'column',
           alignItems: 'flex-start',
           gap: 10,
+          overflowY: 'auto',
+          scrollbarWidth: 'thin',
           pointerEvents: 'none',
         }}
       >
