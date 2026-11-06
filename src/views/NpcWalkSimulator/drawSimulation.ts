@@ -37,7 +37,6 @@ const DOOR_COLOR = '#d9822b';
 const HINGE_COLOR = '#fde68a';
 const NPC_COLORS = ['#ea580c', '#38bdf8', '#a3e635', '#f472b6', '#facc15', '#c084fc'];
 const UNSELECTED_RANGE_ALPHA = 0.35;
-const REGION_ALPHA_OVER_MAP = 0.3;
 
 function npcColor(index: number): string {
   return NPC_COLORS[index % NPC_COLORS.length];
@@ -130,10 +129,10 @@ export function drawSimulation(ctx: CanvasRenderingContext2D, view: SimulationVi
 
   if (view.map) drawMapTiles(ctx, view.map, view.viewport, view.zoom, CELL_SIZE);
 
-  ctx.fillStyle = colors.panelAlt;
-  ctx.globalAlpha = view.map ? REGION_ALPHA_OVER_MAP : 1;
-  for (const region of regions) ctx.fillRect(region.x, region.y, region.width, region.height);
-  ctx.globalAlpha = 1;
+  if (!view.map) {
+    ctx.fillStyle = colors.panelAlt;
+    for (const region of regions) ctx.fillRect(region.x, region.y, region.width, region.height);
+  }
 
   if (view.showHeatmap && view.heatmap) drawHeatmap(ctx, view.heatmap);
   drawGridLines(ctx, view, regions);
@@ -495,6 +494,11 @@ function fillBlockedTile(ctx: CanvasRenderingContext2D, tile: Tile, alpha: numbe
   ctx.fillRect(geometry.left(tile), geometry.top(tile), CELL_SIZE, CELL_SIZE);
 }
 
+function drawSolidObstacle(ctx: CanvasRenderingContext2D, tile: Tile): void {
+  ctx.fillStyle = OBSTACLE_COLOR;
+  ctx.fillRect(geometry.left(tile), geometry.top(tile), CELL_SIZE, CELL_SIZE);
+}
+
 function oppositeCorner(tile: Tile, hinge: Tile): Tile {
   return { x: tile.x + (hinge.x === tile.x ? 1 : 0), y: tile.y + (hinge.y === tile.y ? 1 : 0) };
 }
@@ -656,7 +660,10 @@ function drawBrushPreview(ctx: CanvasRenderingContext2D, view: SimulationView): 
     drawDiagonalWalls(ctx, previewDiagonals.map((diagonal) => ({ ...diagonal, low })), 0.55);
   }
   if (view.pillarHoverPreview) drawPillars(ctx, [view.pillarHoverPreview], 0.55);
-  if (view.obstacleHoverTile) fillBlockedTile(ctx, view.obstacleHoverTile, 0.55);
+  if (view.obstacleHoverTile) {
+    if (view.map) drawSolidObstacle(ctx, view.obstacleHoverTile);
+    else fillBlockedTile(ctx, view.obstacleHoverTile, 0.55);
+  }
 }
 
 function drawRangeBox(
