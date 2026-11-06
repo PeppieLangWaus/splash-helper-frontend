@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-11-06
+### Added
+- NPC walk simulator: a Game map switch in the View panel draws the game's own map under the scene, lined up tile for tile with the simulator's grid (it follows zooming and the compass rotation). Map x, y and plane say which game tile the scene's tile (0, 0) sits on, to move a scene onto the right spot. The setting is kept in this browser only and is not part of share links or saved scenes yet. Map images come from Explv's map tiles (`VITE_TILE_BASE_URL` can point at your own copy).
+
 ## [0.50.2] - 2026-11-06
 ### Changed
 - NPC walk simulator: the right-click menu now closes when the pointer moves away from it.

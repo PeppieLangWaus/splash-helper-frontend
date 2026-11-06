@@ -3,6 +3,7 @@ import type { PointerEvent, RefObject } from 'react';
 import { fitCamera, rotationMatrix, screenToWorld, turnsForTop, visibleWorldBounds, zoomCameraAt, zoomLimits } from './camera';
 import type { Camera, CompassDirection } from './camera';
 import { drawSimulation } from './drawSimulation';
+import { subscribeToMapImageLoads } from './mapLayer';
 import type { SimulationView } from './drawSimulation';
 import { visibleTileBounds, worldRectOfTiles } from './guideView';
 import { pointerTargetFromWorldPoint } from './pointerTarget';
@@ -84,6 +85,7 @@ export default function SimulatorCanvas({
   const brushDragRef = useRef<BrushDrag | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [isPanning, setIsPanning] = useState(false);
+  const [mapImagesLoaded, setMapImagesLoaded] = useState(0);
 
   const turns = turnsForTop(top);
   const fit = fitCamera(size.width, size.height, worldRectOfTiles(focusBounds), undefined, turns);
@@ -136,6 +138,21 @@ export default function SimulatorCanvas({
   }, []);
 
   useEffect(() => {
+    let pendingFrame = 0;
+    const unsubscribe = subscribeToMapImageLoads(() => {
+      if (pendingFrame !== 0) return;
+      pendingFrame = requestAnimationFrame(() => {
+        pendingFrame = 0;
+        setMapImagesLoaded((count) => count + 1);
+      });
+    });
+    return () => {
+      unsubscribe();
+      cancelAnimationFrame(pendingFrame);
+    };
+  }, []);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext('2d');
     if (!canvas || !context) return;
@@ -152,7 +169,7 @@ export default function SimulatorCanvas({
       turns,
       viewport: visibleWorldBounds(camera, size.width, size.height, turns),
     });
-  }, [view, frame, camera, size, turns]);
+  }, [view, frame, camera, size, turns, mapImagesLoaded]);
 
   function localPoint(event: PointerEvent<HTMLCanvasElement>): { x: number; y: number } {
     const bounds = event.currentTarget.getBoundingClientRect();

@@ -31,7 +31,7 @@ import { hasToolSettings } from './toolSettingsVisibility';
 import TimeControls from './TimeControls';
 import ToolSettings from './ToolSettings';
 import type { DoorSwingChoice } from './ToolSettings';
-import { ToggleSwitch } from './settingsFields';
+import { NumberField, ToggleSwitch } from './settingsFields';
 import type { Camera, CompassDirection } from './camera';
 import Compass from './Compass';
 import { loadViewTop, saveViewTop } from './viewOrientation';
@@ -55,6 +55,8 @@ import {
   withWalls,
 } from './editorTools';
 import { loadDisplaySettings, saveDisplaySettings, withoutOverlaysAt } from './displaySettings';
+import type { MapSettings } from './displaySettings';
+import { MAX_PLANE } from './mapTiles';
 import { ALL_OVERLAYS_VISIBLE } from './drawSimulation';
 import type { NpcOverlayVisibility } from './drawSimulation';
 import { DEFAULT_VARIANT_BY_GROUP, cycleVariant, groupForDigit, groupOfTool, isBrushSceneTool, paintToolFor, playerToolForKind } from './sceneTools';
@@ -352,9 +354,10 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
   const [heatmap, setHeatmap] = useState<BatchResult | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(true);
   const [showBlockFlags, setShowBlockFlags] = useState(initialDisplay.showBlockFlags);
+  const [mapSettings, setMapSettings] = useState<MapSettings>(initialDisplay.map);
   useEffect(() => {
-    saveDisplaySettings({ showBlockFlags, npcOverlays });
-  }, [showBlockFlags, npcOverlays]);
+    saveDisplaySettings({ showBlockFlags, npcOverlays, map: mapSettings });
+  }, [showBlockFlags, npcOverlays, mapSettings]);
   const [batchRuns, setBatchRuns] = useState(200);
   const [batchTicks, setBatchTicks] = useState(1000);
   const [despawnResult, setDespawnResult] = useState<DespawnTestResult | null>(null);
@@ -1066,6 +1069,34 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     view: (
       <>
         <Checkbox label="Block flags" checked={showBlockFlags} onChange={setShowBlockFlags} />
+        <Checkbox label="Game map" checked={mapSettings.enabled} onChange={(enabled) => setMapSettings({ ...mapSettings, enabled })} />
+        {mapSettings.enabled && (
+          <>
+            <NumberField
+              label="Map x of tile (0, 0)"
+              value={mapSettings.anchor.x}
+              min={0}
+              onChange={(x) => setMapSettings({ ...mapSettings, anchor: { ...mapSettings.anchor, x } })}
+            />
+            <NumberField
+              label="Map y of tile (0, 0)"
+              value={mapSettings.anchor.y}
+              min={0}
+              onChange={(y) => setMapSettings({ ...mapSettings, anchor: { ...mapSettings.anchor, y } })}
+            />
+            <NumberField
+              label="Map plane"
+              value={mapSettings.anchor.plane}
+              min={0}
+              max={MAX_PLANE}
+              onChange={(plane) => setMapSettings({ ...mapSettings, anchor: { ...mapSettings.anchor, plane } })}
+            />
+            <Hint>
+              The scene&apos;s tile (0, 0) sits on this game tile, so a scene is moved onto the map by changing these. The map
+              images come from Explv&apos;s map tiles and are kept in this browser only, not in share links.
+            </Hint>
+          </>
+        )}
         <Checkbox label="Pause attacks" checked={simulation.attacksPaused} onChange={toggleAttacksPaused} />
         <Hint>
           A splasher attacks from up to 10 tiles with line of sight, shown as a solid red line when it can attack and a dotted grey
@@ -1269,6 +1300,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
             hoverTile: hoverTarget?.tile ?? null,
             selectedNpcIndex: activeNpcIndex,
             targetTile,
+            map: null,
           }}
         />
         {sceneLoadFailed && (
@@ -1352,6 +1384,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
           hoverTile: hoverTarget?.tile ?? null,
           selectedNpcIndex: activeNpcIndex,
           targetTile,
+          map: mapSettings.enabled ? { anchor: mapSettings.anchor } : null,
         }}
       />
 

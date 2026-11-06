@@ -12,6 +12,8 @@ import { chebyshevDistance, footprint, sameTile } from '../../simulator/tile';
 import type { Tile } from '../../simulator/tile';
 import { colors } from '../../theme';
 import type { QuarterTurns } from './camera';
+import { drawMapTiles } from './mapLayer';
+import type { MapLayer } from './mapLayer';
 import { isShownAlways, normalizeLabel } from './labels';
 import type { Selectable, TileRect } from './selection';
 import type { BrushLine } from './wallLine';
@@ -35,6 +37,7 @@ const DOOR_COLOR = '#d9822b';
 const HINGE_COLOR = '#fde68a';
 const NPC_COLORS = ['#ea580c', '#38bdf8', '#a3e635', '#f472b6', '#facc15', '#c084fc'];
 const UNSELECTED_RANGE_ALPHA = 0.35;
+const REGION_ALPHA_OVER_MAP = 0.3;
 
 function npcColor(index: number): string {
   return NPC_COLORS[index % NPC_COLORS.length];
@@ -83,6 +86,7 @@ export interface SimulationView {
   hoverTile: Tile | null;
   selectedNpcIndex: number;
   targetTile: Tile | null;
+  map: MapLayer | null;
   viewport: WorldViewport;
   zoom: number;
   turns: QuarterTurns;
@@ -124,8 +128,12 @@ export function drawSimulation(ctx: CanvasRenderingContext2D, view: SimulationVi
   const { left, top } = geometry;
   const regions = activeRegions(simulation);
 
+  if (view.map) drawMapTiles(ctx, view.map, view.viewport, view.zoom, CELL_SIZE);
+
   ctx.fillStyle = colors.panelAlt;
+  ctx.globalAlpha = view.map ? REGION_ALPHA_OVER_MAP : 1;
   for (const region of regions) ctx.fillRect(region.x, region.y, region.width, region.height);
+  ctx.globalAlpha = 1;
 
   if (view.showHeatmap && view.heatmap) drawHeatmap(ctx, view.heatmap);
   drawGridLines(ctx, view, regions);
