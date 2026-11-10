@@ -11,9 +11,10 @@ import CopyableField from '../../components/CopyableField';
 import { useAuth } from '../../context/AuthContext';
 import { colors } from '../../theme';
 import { viewPathOf } from './shareLink';
-import { Field, Hint, ToggleSwitch } from './settingsFields';
+import { Field, HelpTip, Hint, ToggleSwitch } from './settingsFields';
 import { fieldInputStyle } from './settingsHelpers';
-import { buttonStyle } from './uiStyles';
+import MaterialIcon from './MaterialIcon';
+import { buttonStyle, iconButtonStyle } from './uiStyles';
 
 const MAX_NAME_LENGTH = 60;
 
@@ -23,6 +24,10 @@ interface Props {
   onCurrentSceneChange: (scene: SimulatorSceneSummary | null) => void;
   onOpenScene: (scene: SimulatorSceneDetail) => void;
   onStartNewScene: () => void;
+}
+
+function sameSceneName(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
 function visibilityLabel(scene: SimulatorSceneSummary): string {
@@ -72,11 +77,28 @@ export default function ScenesPanel({ encodedScene, currentScene, onCurrentScene
     }
   }
 
+  function sceneToOverwrite(asNew: boolean): { scene: SimulatorSceneSummary; question: string } | null {
+    const updatedSceneId = asNew ? undefined : currentScene?.id;
+    const others = scenes.filter((scene) => scene.id !== updatedSceneId);
+    const sharingName = name.trim() === '' ? undefined : others.find((scene) => sameSceneName(scene.name, name));
+    if (sharingName) return { scene: sharingName, question: `A scene named "${sharingName.name}" already exists. Overwrite it with this scene?` };
+    const sharingGuideName = user!.isAdmin && trimmedGuideName ? others.find((scene) => scene.guideName === trimmedGuideName) : undefined;
+    if (sharingGuideName) {
+      return {
+        scene: sharingGuideName,
+        question: `The guide name "${trimmedGuideName}" is already used by "${sharingGuideName.name || 'Untitled scene'}". Overwrite that scene with this one?`,
+      };
+    }
+    return null;
+  }
+
   function save(asNew: boolean) {
+    const overwrite = sceneToOverwrite(asNew);
+    if (overwrite && !window.confirm(overwrite.question)) return;
+    const savedOver = overwrite?.scene ?? (asNew ? null : currentScene);
     void run(async () => {
       const fields = { scene: encodedScene, name, isPublic: isPublic || Boolean(trimmedGuideName) };
-      let saved =
-        currentScene && !asNew ? await updateSimulatorScene(currentScene.id, fields, token!) : await createSimulatorScene(fields, token!);
+      let saved = savedOver ? await updateSimulatorScene(savedOver.id, fields, token!) : await createSimulatorScene(fields, token!);
       const wantedGuideName = user!.isAdmin ? trimmedGuideName || null : undefined;
       if (wantedGuideName !== undefined && wantedGuideName !== saved.guideName) {
         saved = await updateSimulatorScene(saved.id, { guideName: wantedGuideName }, token!);
@@ -103,7 +125,7 @@ export default function ScenesPanel({ encodedScene, currentScene, onCurrentScene
 
   return (
     <>
-      <Field label="Name">
+      <Field label="Name" help="Every edit is also saved in this browser, so reloading the page brings your scene back.">
         <input
           type="text"
           maxLength={MAX_NAME_LENGTH}
@@ -113,15 +135,18 @@ export default function ScenesPanel({ encodedScene, currentScene, onCurrentScene
           onChange={(event) => setName(event.target.value)}
         />
       </Field>
-      <ToggleSwitch label="Public scene" checked={isPublic || Boolean(trimmedGuideName)} onChange={setIsPublic} />
-      <Hint>
-        {isPublic || trimmedGuideName
-          ? 'Anyone with the link can open this scene.'
-          : 'Private: only you, logged in, can open this scene.'}
-      </Hint>
+      <ToggleSwitch
+        label="Public scene"
+        checked={isPublic || Boolean(trimmedGuideName)}
+        onChange={setIsPublic}
+        help={isPublic || trimmedGuideName ? 'Anyone with the link can open this scene.' : 'Private: only you, logged in, can open this scene.'}
+      />
       {user.isAdmin && (
         <>
-          <Field label="Guide name">
+          <Field
+            label="Guide name"
+            help="Lowercase letters, numbers and dashes. A guide scene is public and is served at /tools/npc-walk/guide-scene/<name>, which stays the same as you update it."
+          >
             <input
               type="text"
               maxLength={60}
@@ -131,7 +156,6 @@ export default function ScenesPanel({ encodedScene, currentScene, onCurrentScene
               onChange={(event) => setGuideName(event.target.value.toLowerCase())}
             />
           </Field>
-          <Hint>Lowercase letters, numbers and dashes. A guide scene is public and is served at /tools/npc-walk/guide-scene/&lt;name&gt;, which stays the same as you update it.</Hint>
         </>
       )}
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -149,14 +173,14 @@ export default function ScenesPanel({ encodedScene, currentScene, onCurrentScene
         <CopyableField
           label={`Link to "${currentScene.name || 'Untitled scene'}" (${visibilityLabel(currentScene)})`}
           value={currentScene.url}
-          hint="Opens the saved scene from tick 0. Update scene keeps the same link."
+          labelAddon={<HelpTip>Opens the saved scene from tick 0. Update scene keeps the same link.</HelpTip>}
         />
       )}
       {currentScene && (currentScene.isPublic || currentScene.guideName) && (
         <CopyableField
           label="View-only link"
           value={`${window.location.origin}${viewPathOf(currentScene.guideName ? { guideName: currentScene.guideName } : { sceneId: currentScene.id })}`}
-          hint="Shows the scene with just the time controls and the guide steps."
+          labelAddon={<HelpTip>Shows the scene with just the time controls and the guide steps.</HelpTip>}
         />
       )}
       <button type="button" style={buttonStyle(false)} onClick={onStartNewScene} title="Clears the saved scene and starts again with one NPC">
@@ -170,17 +194,30 @@ export default function ScenesPanel({ encodedScene, currentScene, onCurrentScene
               <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {scene.name || 'Untitled scene'} <span style={{ color: colors.textFaint }}>· {visibilityLabel(scene)}</span>
               </span>
-              <button type="button" style={buttonStyle(scene.id === currentScene?.id)} disabled={isBusy} onClick={() => open(scene.id)}>
-                Open
+              <button
+                type="button"
+                style={iconButtonStyle(scene.id === currentScene?.id)}
+                disabled={isBusy}
+                title="Open this scene"
+                aria-label={`Open ${scene.name || 'Untitled scene'}`}
+                onClick={() => open(scene.id)}
+              >
+                <MaterialIcon name="folder_open" size={18} />
               </button>
-              <button type="button" style={buttonStyle(false)} disabled={isBusy} onClick={() => remove(scene)}>
-                Delete
+              <button
+                type="button"
+                style={iconButtonStyle(false)}
+                disabled={isBusy}
+                title="Delete this scene"
+                aria-label={`Delete ${scene.name || 'Untitled scene'}`}
+                onClick={() => remove(scene)}
+              >
+                <MaterialIcon name="delete" size={18} />
               </button>
             </div>
           ))}
         </div>
       )}
-      <Hint>Every edit is also saved in this browser, so reloading the page brings your scene back.</Hint>
     </>
   );
 }

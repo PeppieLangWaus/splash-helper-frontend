@@ -8,7 +8,7 @@ const MAX_PREDICTED_STEPS = 256;
 export interface MoveOptions {
   bounds?: TileBounds;
   opensDoors?: boolean;
-  isOccupied?: (to: Tile) => boolean;
+  isOccupied?: (to: Tile, from: Tile) => boolean;
 }
 
 export type FollowStep =
@@ -84,7 +84,7 @@ export function nextFollowStep(
   for (const [attemptX, attemptY] of attempts) {
     if (!canStepThroughTerrain(grid, from, size, attemptX, attemptY, options)) continue;
     const to = { x: from.x + attemptX, y: from.y + attemptY };
-    if (options.isOccupied?.(to)) {
+    if (options.isOccupied?.(to, from)) {
       firstOccupied ??= to;
       continue;
     }

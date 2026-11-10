@@ -1,6 +1,7 @@
 import {
   DEFAULT_TILE_BASE_URL,
   gameTileBoundsOf,
+  hasIconFreeTiles,
   tileImageUrl,
   tileImagesCovering,
   worldRectOfTileImage,
@@ -12,6 +13,7 @@ const MAX_CACHED_IMAGES = 512;
 const SEAM_OVERLAP_DEVICE_PIXELS = 0.5;
 
 const tileBaseUrl = (import.meta.env.VITE_TILE_BASE_URL as string | undefined) || DEFAULT_TILE_BASE_URL;
+const iconFreeTileBaseUrl = (import.meta.env.VITE_TILE_NO_ICONS_BASE_URL as string | undefined) || undefined;
 
 type ImageState = 'loading' | 'loaded' | 'missing';
 
@@ -25,6 +27,16 @@ const loadListeners = new Set<() => void>();
 
 export interface MapLayer {
   anchor: MapAnchor;
+  icons: boolean;
+}
+
+export function iconFreeTileUrl(image: MapTileImage): string | null {
+  return iconFreeTileBaseUrl ? tileImageUrl(iconFreeTileBaseUrl, image) : null;
+}
+
+/** Whether tiles without the map's icons are hosted for this plane, which decides if the icons can be switched off. */
+export function canHideMapIcons(plane: number): boolean {
+  return hasIconFreeTiles(iconFreeTileBaseUrl, plane);
 }
 
 export interface MapViewport {
@@ -51,8 +63,8 @@ function evictOldestImage() {
   if (!oldest.done) cache.delete(oldest.value);
 }
 
-function cachedImage(image: MapTileImage): CachedImage {
-  const url = tileImageUrl(tileBaseUrl, image);
+function cachedImage(baseUrl: string, image: MapTileImage): CachedImage {
+  const url = tileImageUrl(baseUrl, image);
   const existing = cache.get(url);
   if (existing) {
     cache.delete(url);
@@ -66,11 +78,23 @@ function cachedImage(image: MapTileImage): CachedImage {
   };
   entry.element.onerror = () => {
     entry.state = 'missing';
+    notifyLoaded();
   };
   entry.element.src = url;
   cache.set(url, entry);
   if (cache.size > MAX_CACHED_IMAGES) evictOldestImage();
   return entry;
+}
+
+/** The icon-free tile when it is wanted and exists, otherwise the ordinary tile (the icon-free set covers only part of a plane). */
+function loadedElementFor(image: MapTileImage, withoutIcons: boolean): HTMLImageElement | null {
+  if (withoutIcons && iconFreeTileBaseUrl) {
+    const iconFree = cachedImage(iconFreeTileBaseUrl, image);
+    if (iconFree.state === 'loaded') return iconFree.element;
+    if (iconFree.state === 'loading') return null;
+  }
+  const ordinary = cachedImage(tileBaseUrl, image);
+  return ordinary.state === 'loaded' ? ordinary.element : null;
 }
 
 function gameBoundsInView(viewport: MapViewport, anchor: MapAnchor, tileWorldSize: number) {
@@ -91,10 +115,11 @@ export function drawMapTiles(ctx: CanvasRenderingContext2D, layer: MapLayer, vie
   const zoomLevel = zoomLevelForScreenPixelsPerTile(zoom * devicePixelRatio * tileWorldSize);
   const overlap = SEAM_OVERLAP_DEVICE_PIXELS / (zoom * devicePixelRatio);
   const bounds = gameBoundsInView(viewport, layer.anchor, tileWorldSize);
+  const withoutIcons = !layer.icons && canHideMapIcons(layer.anchor.plane);
   for (const image of tileImagesCovering(bounds, zoomLevel, layer.anchor.plane)) {
-    const cached = cachedImage(image);
-    if (cached.state !== 'loaded') continue;
+    const element = loadedElementFor(image, withoutIcons);
+    if (!element) continue;
     const rect = worldRectOfTileImage(image, layer.anchor, tileWorldSize);
-    ctx.drawImage(cached.element, rect.left, rect.top, rect.size + overlap, rect.size + overlap);
+    ctx.drawImage(element, rect.left, rect.top, rect.size + overlap, rect.size + overlap);
   }
 }

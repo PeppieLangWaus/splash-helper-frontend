@@ -37,6 +37,8 @@ export const SHORTCUT_SECTIONS: ReadonlyArray<ShortcutSection> = [
     entries: [
       { keys: 'Right arrow', action: 'Next tick' },
       { keys: 'Left arrow', action: 'Previous tick' },
+      { keys: 'Ctrl + Right arrow', action: 'Next guide step' },
+      { keys: 'Ctrl + Left arrow', action: 'Previous guide step' },
       { keys: 'Space', action: 'Play, pause or resume' },
       { keys: 'Ctrl + Space', action: 'Reset to tick 0' },
     ],

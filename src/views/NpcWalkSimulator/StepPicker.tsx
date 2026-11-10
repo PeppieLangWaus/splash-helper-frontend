@@ -1,11 +1,23 @@
 import type { CSSProperties } from 'react';
 import { colors, fontSerif } from '../../theme';
-import { barStyle } from './barStyles';
 import type { SceneStep } from './sceneSteps';
 
 const ROW_HEIGHT = 44;
-const VISIBLE_ROWS_EACH_SIDE = 2;
-const TILT_DEGREES_PER_ROW = 24;
+const PAST_ROWS_SHOWN = 2;
+const UPCOMING_ROWS_SHOWN = 3;
+const TILT_DEGREES_PER_ROW = 13;
+const FADE_MASK = 'linear-gradient(transparent 0%, #000 14%, #000 86%, transparent 100%)';
+
+const VISIBLE_SLOTS = PAST_ROWS_SHOWN + 1 + UPCOMING_ROWS_SHOWN;
+
+export const STEP_PICKER_HEIGHT = ROW_HEIGHT * VISIBLE_SLOTS;
+
+/** Rows start this far down so the highlight's resting row lands on the picker's vertical middle. */
+const ROWS_TOP_OFFSET = (STEP_PICKER_HEIGHT - ROW_HEIGHT) / 2 - PAST_ROWS_SHOWN * ROW_HEIGHT;
+
+function slotTop(slot: number): number {
+  return ROWS_TOP_OFFSET + slot * ROW_HEIGHT;
+}
 
 interface Props {
   steps: readonly SceneStep[];
@@ -13,15 +25,16 @@ interface Props {
   onSelectStep: (step: SceneStep) => void;
 }
 
-function rowStyle(offset: number): CSSProperties {
+function rowStyle(offset: number, slot: number, tilted: boolean): CSSProperties {
   const distance = Math.abs(offset);
+  const isShown = slot >= 0 && slot < VISIBLE_SLOTS;
+  const tilt = tilted ? -offset * TILT_DEGREES_PER_ROW : 0;
   return {
     position: 'absolute',
     left: 0,
     right: 0,
-    top: '50%',
+    top: 0,
     height: ROW_HEIGHT,
-    marginTop: -ROW_HEIGHT / 2,
     display: 'flex',
     alignItems: 'center',
     gap: '0.6rem',
@@ -34,28 +47,38 @@ function rowStyle(offset: number): CSSProperties {
     fontSize: '0.92rem',
     fontWeight: distance === 0 ? 700 : 400,
     color: distance === 0 ? colors.text : colors.textMuted,
-    opacity: distance > VISIBLE_ROWS_EACH_SIDE ? 0 : Math.max(0.2, 1 - distance * 0.32),
-    pointerEvents: distance > VISIBLE_ROWS_EACH_SIDE ? 'none' : 'auto',
-    transform: `translateY(${offset * ROW_HEIGHT}px) rotateX(${-offset * TILT_DEGREES_PER_ROW}deg) scale(${1 - Math.min(distance, 3) * 0.05})`,
+    opacity: isShown ? Math.max(0.3, 1 - distance * 0.17) : 0,
+    pointerEvents: isShown ? 'auto' : 'none',
+    transform: `translateY(${slotTop(slot)}px) rotateX(${tilt}deg) scale(${1 - Math.min(distance, 3) * 0.05})`,
     transition: 'transform 0.25s ease, opacity 0.25s ease',
   };
 }
 
-/** A single-column drum picker showing which guide step the run is on; clicking a step jumps to where it starts. */
-export default function StepPicker({ steps, activeIndex, onSelectStep }: Props) {
+/**
+ * A single-column picker showing which guide step the run is on; clicking a step jumps to where it starts.
+ * The highlight walks down from the top until it reaches the vertical middle, then the list scrolls past it with a drum tilt.
+ */
+export default function StepPicker({ steps, activeIndex: runIndex, onSelectStep }: Props) {
+  const activeIndex = Math.max(0, runIndex);
+  const scrolledRows = Math.max(0, activeIndex - PAST_ROWS_SHOWN);
+  const highlightSlot = activeIndex - scrolledRows;
+  const isScrolling = scrolledRows > 0;
   return (
     <div
       role="listbox"
       aria-label="Guide steps"
       style={{
-        ...barStyle,
         position: 'relative',
-        width: 300,
-        height: ROW_HEIGHT * (VISIBLE_ROWS_EACH_SIDE * 2 + 1),
-        padding: 0,
+        width: '100%',
+        maxWidth: 380,
+        height: STEP_PICKER_HEIGHT,
+        maxHeight: '100%',
+        flexShrink: 1,
         overflow: 'hidden',
         perspective: 500,
-        display: 'block',
+        perspectiveOrigin: `50% ${slotTop(highlightSlot) + ROW_HEIGHT / 2}px`,
+        maskImage: FADE_MASK,
+        WebkitMaskImage: FADE_MASK,
       }}
     >
       <div
@@ -64,9 +87,10 @@ export default function StepPicker({ steps, activeIndex, onSelectStep }: Props) 
           position: 'absolute',
           left: 6,
           right: 6,
-          top: '50%',
+          top: 0,
           height: ROW_HEIGHT,
-          marginTop: -ROW_HEIGHT / 2,
+          transform: `translateY(${slotTop(highlightSlot)}px)`,
+          transition: 'transform 0.25s ease',
           background: colors.accentSoft,
           border: `1px solid ${colors.accent}`,
           borderRadius: 8,
@@ -80,22 +104,13 @@ export default function StepPicker({ steps, activeIndex, onSelectStep }: Props) 
           role="option"
           aria-selected={index === activeIndex}
           title={`Starts at tick ${step.tick}`}
-          style={rowStyle(index - activeIndex)}
+          style={rowStyle(index - activeIndex, index - scrolledRows, isScrolling)}
           onClick={() => onSelectStep(step)}
         >
           <span style={{ width: 24, flexShrink: 0, color: colors.accentText, fontVariantNumeric: 'tabular-nums' }}>{index + 1}.</span>
           <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{step.text || 'Untitled step'}</span>
         </button>
       ))}
-      <div
-        aria-hidden
-        style={{
-          position: 'absolute',
-          inset: 0,
-          pointerEvents: 'none',
-          background: `linear-gradient(${colors.panel} 0%, transparent 18%, transparent 82%, ${colors.panel} 100%)`,
-        }}
-      />
     </div>
   );
 }

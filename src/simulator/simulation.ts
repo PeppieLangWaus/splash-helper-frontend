@@ -1,6 +1,8 @@
 import { sortByTick } from './actionSequence';
 import type { NpcAction, PlayerAction } from './actionSequence';
 import { isInMeleeRange, isWithinAggressionRange } from './combat';
+import { rememberTargetFacing, stepDirection } from './facing';
+import type { Direction } from './facing';
 import { canStepThroughTerrain, nextFollowStep } from './followStep';
 import {
   createGrid,
@@ -65,6 +67,14 @@ export interface PendingDoor {
 export type PendingStrike =
   | { kind: 'shove'; npcIndex: number }
   | { kind: 'binding'; spell: BindingSpell; npcIndex: number; startedTick: number };
+export type AttackKind = 'splash' | 'shove' | BindingSpell;
+
+/** What a player last landed on an NPC, kept for drawing it; `lastAttackTick` says when. */
+export interface LandedAttack {
+  kind: AttackKind;
+  npcIndex: number;
+}
+
 export type CombatMode = 'none' | 'chasing' | 'retreating';
 
 export interface AttackConfig {
@@ -81,7 +91,10 @@ export interface PlayerSetup {
   speed?: PlayerSpeed;
   attack?: AttackConfig;
   swampbark?: boolean;
+  showTrueTile?: boolean;
   actions?: PlayerAction[];
+  label?: string;
+  labelColor?: string;
 }
 
 export interface NpcSetup {
@@ -96,6 +109,7 @@ export interface NpcSetup {
   actions?: NpcAction[];
   label?: string;
   labelColor?: string;
+  color?: string;
 }
 
 export interface TileLabel extends Tile {
@@ -135,7 +149,9 @@ export interface PlayerState {
   routeStartTick: number;
   followTarget: Tile | null;
   lastAttackTick: number | null;
+  lastAttack: LandedAttack | null;
   nextRepositionTick: number;
+  facing: Direction | null;
 }
 
 export interface NpcState {
@@ -152,8 +168,10 @@ export interface NpcState {
   stunnedUntilTick: number;
   shoveImmuneUntilTick: number;
   frozenUntilTick: number;
+  frozenBy: BindingSpell | null;
   bindImmuneUntilTick: number;
   tile: Tile;
+  tilesThisTick: Tile[];
   destination: Tile | null;
   isWalkingSequencedRoute: boolean;
   unmovedTicks: number;
@@ -164,6 +182,7 @@ export interface NpcState {
   lastAttackFromOutsideAggression: boolean;
   combatMode: CombatMode;
   recoveringFromCombat: boolean;
+  facing: Direction | null;
 }
 
 export interface SimulationState {
@@ -242,7 +261,9 @@ export function createSimulation(setup: SimulationSetup, seed: number): Simulati
     routeStartTick: 0,
     followTarget: null,
     lastAttackTick: null,
+    lastAttack: null,
     nextRepositionTick: 0,
+    facing: null,
   }));
   const npcs = setup.npcs.map<NpcState>((npc, index) => {
     const { wanderRange, maxRange, aggressionRange } = resolveNpcRanges(npc);
@@ -260,8 +281,10 @@ export function createSimulation(setup: SimulationSetup, seed: number): Simulati
       stunnedUntilTick: 0,
       shoveImmuneUntilTick: 0,
       frozenUntilTick: 0,
+      frozenBy: null,
       bindImmuneUntilTick: 0,
       tile: npc.start ?? npc.spawn,
+      tilesThisTick: [npc.start ?? npc.spawn],
       destination: null,
       isWalkingSequencedRoute: false,
       unmovedTicks: 0,
@@ -272,6 +295,7 @@ export function createSimulation(setup: SimulationSetup, seed: number): Simulati
       lastAttackFromOutsideAggression: false,
       combatMode: 'none',
       recoveringFromCombat: false,
+      facing: null,
     };
   });
 
@@ -357,6 +381,7 @@ export function isNpcInCombat(state: SimulationState, npc: NpcState): boolean {
 export function advanceTick(state: SimulationState): TickEvent[] {
   state.tick += 1;
   const events: TickEvent[] = [];
+  for (const npc of state.npcs) npc.tilesThisTick = [npc.tile];
   shufflePidsWhenDue(state, events);
   if (state.rules.playersBeforeNpcs) {
     processPlayers(state, events);
@@ -365,6 +390,7 @@ export function advanceTick(state: SimulationState): TickEvent[] {
     processNpcs(state, events);
     processPlayers(state, events);
   }
+  rememberTargetFacing(state);
   return events;
 }
 
@@ -410,6 +436,7 @@ function processPlayers(state: SimulationState, events: TickEvent[]): void {
 
 function movePlayerTo(state: SimulationState, player: PlayerState, to: Tile): void {
   relocate(state.grid, [player.tile], [to]);
+  player.facing = stepDirection(player.tile, to);
   player.tile = to;
   player.tilesThisTick.push(to);
 }
@@ -748,12 +775,14 @@ function castBindingIfReady(
   const { freezeTicks, swampbarkFreezeTicks } = BINDING_SPELLS[spell];
   const frozenTicks = player.swampbark ? swampbarkFreezeTicks : freezeTicks;
   npc.frozenUntilTick = state.tick + frozenTicks;
-  registerHit(state, player, npc);
+  npc.frozenBy = spell;
+  registerHit(state, player, npc, spell);
   events.push({ tick: state.tick, type: 'player-bound', playerId: player.id, npcIndex, spell, frozenTicks });
 }
 
-function registerHit(state: SimulationState, player: PlayerState, npc: NpcState): void {
+function registerHit(state: SimulationState, player: PlayerState, npc: NpcState, kind: AttackKind): void {
   player.lastAttackTick = state.tick;
+  player.lastAttack = { kind, npcIndex: npc.index };
   npc.lastAttackTick = state.tick;
   npc.lastAttackerId = player.id;
   npc.lastAttackFromOutsideAggression = !isWithinAggressionRange(npc.spawn, player.tile, npc.maxRange, npc.aggressionRange);
@@ -765,13 +794,14 @@ function shove(state: SimulationState, player: PlayerState, npc: NpcState, event
   if (to) {
     relocate(state.grid, footprint(from, npc.size), footprint(to, npc.size));
     npc.tile = to;
+    npc.tilesThisTick.push(to);
     npc.unmovedTicks = 0;
     npc.lastMoveTick = state.tick;
   }
   npc.stunnedUntilTick = state.tick + SHOVE_STUN_TICKS;
   npc.shoveImmuneUntilTick = state.tick + SHOVE_STUN_TICKS + SHOVE_IMMUNITY_TICKS;
   npc.bindImmuneUntilTick = npc.stunnedUntilTick + BIND_IMMUNITY_AFTER_STUN_TICKS;
-  registerHit(state, player, npc);
+  registerHit(state, player, npc, 'shove');
   events.push({ tick: state.tick, type: 'player-shoved', playerId: player.id, npcIndex: npc.index, from, to });
 }
 
@@ -816,6 +846,7 @@ function attackIfReady(state: SimulationState, player: PlayerState, events: Tick
 
   const fromOutsideAggression = !isWithinAggressionRange(npc.spawn, player.tile, npc.maxRange, npc.aggressionRange);
   player.lastAttackTick = state.tick;
+  player.lastAttack = { kind: 'splash', npcIndex: npc.index };
   npc.lastAttackTick = state.tick;
   npc.lastAttackerId = player.id;
   npc.lastAttackFromOutsideAggression = fromOutsideAggression;
@@ -931,8 +962,12 @@ function nextChaseTile(state: SimulationState, npc: NpcState, attackerTile: Tile
   if (isInMeleeRange(OBSTACLE_FREE_GRID, attackerTile, npc.tile, npc.size)) return null;
   const destination = chaseDestination(npc, attackerTile);
   if (!destination) return null;
-  const step = nextFollowStep(grid, npc.tile, npc.size, destination, { bounds: rangeBounds(npc.spawn, npc.aggressionRange, npc.size) });
-  return step.kind === 'step' ? step.to : null;
+  const step = nextFollowStep(grid, npc.tile, npc.size, destination, {
+    bounds: rangeBounds(npc.spawn, npc.aggressionRange, npc.size),
+    isOccupied: (to) => isStepBlockedByEntities(grid, npc.tile, to, npc.size),
+  });
+  if (step.kind === 'step') return step.to;
+  return step.kind === 'blocked' ? step.wanted : null;
 }
 
 function nextRetreatTile(state: SimulationState, npc: NpcState, attackerTile: Tile): Tile | null {
@@ -983,7 +1018,7 @@ function moveTowardDestination(state: SimulationState, npc: NpcState, events: Ti
   tryMoveNpc(state, npc, step.to, events);
 }
 
-function isStepBlockedByEntities(grid: TileGrid, from: Tile, to: Tile, size: number): boolean {
+export function isStepBlockedByEntities(grid: TileGrid, from: Tile, to: Tile, size: number): boolean {
   const entered = enteredTiles(from, to, size);
   if (from.x === to.x || from.y === to.y) return hasEntityFlag(grid, entered);
   const squeezedPast = [...enteredTiles(from, { x: to.x, y: from.y }, size), ...enteredTiles(from, { x: from.x, y: to.y }, size)];
@@ -1009,7 +1044,9 @@ function tryMoveNpc(state: SimulationState, npc: NpcState, to: Tile, events: Tic
 
   const from = npc.tile;
   relocate(state.grid, footprint(from, npc.size), footprint(to, npc.size));
+  npc.facing = stepDirection(from, to);
   npc.tile = to;
+  npc.tilesThisTick.push(to);
   npc.unmovedTicks = 0;
   npc.lastMoveTick = state.tick;
   events.push({ tick: state.tick, type: 'npc-moved', npcIndex: npc.index, from, to });
@@ -1024,6 +1061,7 @@ function despawn(state: SimulationState, npc: NpcState, events: TickEvent[]): vo
 
 function respawn(state: SimulationState, npc: NpcState, events: TickEvent[]): void {
   npc.tile = npc.spawn;
+  npc.tilesThisTick = [npc.spawn];
   npc.respawnTick = null;
   npc.unmovedTicks = 0;
   npc.lastMoveTick = state.tick;

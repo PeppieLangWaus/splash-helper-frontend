@@ -4,10 +4,11 @@
 .simulator-canvas {
     --simulator-obstacle-fill: #5c4a38;
     --simulator-obstacle-preview-fill: #5c4a38;
+    --simulator-obstacle-border: #000;
 }
 
 /* Added alongside .simulator-canvas while the Game map switch is on. */
 .simulator-canvas--game-map {
-    --simulator-obstacle-fill: #5c4a38;
-    --simulator-obstacle-preview-fill: #5c4a38;
+    --simulator-obstacle-fill: rgb(208 208 208 / 50%);
+    --simulator-obstacle-preview-fill: rgb(209 208 208 / 60%);
 }

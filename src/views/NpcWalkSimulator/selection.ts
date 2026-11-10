@@ -88,7 +88,13 @@ export function mergeSelectables(items: ReadonlyArray<Selectable>, additions: Re
 }
 
 function edgeOf(edge: WallEdge): WallEdge {
-  return { x: edge.x, y: edge.y, side: edge.side };
+  return { x: edge.x, y: edge.y, side: edge.side, ...(edge.farSide ? { farSide: true } : {}) };
+}
+
+function standingInNearTile<T extends WallEdge>(piece: T): T {
+  const moved = { ...piece };
+  delete moved.farSide;
+  return moved;
 }
 
 function sameCorner(a: PillarKey, b: PillarKey): boolean {
@@ -189,7 +195,7 @@ function moveEdgePiece(setup: SimulationSetup, item: Selectable & { kind: 'wall'
   const pieces = setup[key] ?? [];
   const occupied = (setup.walls ?? []).some((wall) => sameEdge(wall, destination)) || (setup.doors ?? []).some((door) => sameEdge(door, destination));
   if (occupied) return { setup, item };
-  const moved = pieces.map((piece) => (sameEdge(piece, item.edge) ? { ...piece, ...destination } : piece));
+  const moved = pieces.map((piece) => (sameEdge(piece, item.edge) ? { ...standingInNearTile(piece), ...destination } : piece));
   return { setup: { ...setup, [key]: moved }, item: { kind: item.kind, edge: destination } };
 }
 

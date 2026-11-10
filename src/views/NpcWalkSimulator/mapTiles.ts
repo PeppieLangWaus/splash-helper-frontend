@@ -11,6 +11,9 @@ const FIRST_COLUMN_TILE_X = 960;
 const FIRST_ROW_TILE_Y = 1216;
 const MAX_TILES_PER_DRAW = 600;
 
+/** The only plane the icon-free tile set is generated for. */
+export const ICON_FREE_PLANE = 0;
+
 export const DEFAULT_TILE_BASE_URL = 'https://raw.githubusercontent.com/Explv/osrs_map_tiles/master';
 
 /** The game tile that simulator tile (0, 0) stands on. */
@@ -79,4 +82,9 @@ export function worldRectOfTileImage(image: MapTileImage, anchor: MapAnchor, til
     top: -(gameBottom + span - anchor.y) * tileWorldSize,
     size: span * tileWorldSize,
   };
+}
+
+/** Whether the icon-free tiles are hosted and cover this plane, so the map can be drawn without its icons. */
+export function hasIconFreeTiles(iconFreeBaseUrl: string | undefined, plane: number): boolean {
+  return Boolean(iconFreeBaseUrl) && plane === ICON_FREE_PLANE;
 }

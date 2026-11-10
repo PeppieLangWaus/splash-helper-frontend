@@ -6,12 +6,14 @@ import { CONTEXT_MENU_ACTION_LABELS } from './contextMenu';
 import type { ContextMenuAction } from './contextMenu';
 import { loadRecentLabelColors, saveRecentLabelColors, withRecentColor } from './labelColors';
 import { MAX_LABEL_LENGTH } from './labels';
+import type { SequencerMenuItem, SequencerOrder } from './sequencerMenu';
 import { buttonStyle } from './uiStyles';
 import { fieldInputStyle } from './settingsHelpers';
 
 const VIEWPORT_MARGIN = 8;
 const SWATCH_SIZE = 22;
 const LEAVE_MARGIN_PX = 48;
+const SUBMENU_ANIMATION_MS = 160;
 const DEFAULT_BORDER_COLOR = colors.borderStrong;
 
 export type PlainContextMenuAction = Exclude<ContextMenuAction, 'set-label' | 'edit-label'>;
@@ -25,8 +27,10 @@ interface Props {
   x: number;
   y: number;
   actions: ContextMenuAction[];
+  sequencerItems: SequencerMenuItem[];
   label: EditableLabel | null;
   onAction: (action: PlainContextMenuAction) => void;
+  onSequencerOrder: (order: SequencerOrder) => void;
   onApplyLabel: (text: string, color: string | null) => void;
   onClose: () => void;
 }
@@ -47,12 +51,23 @@ const menuStyle: CSSProperties = {
   fontSize: '0.88rem',
 };
 
-function MenuItem({ action, onSelect }: { action: ContextMenuAction; onSelect: () => void }) {
+interface MenuButtonProps {
+  label: string;
+  isDanger?: boolean;
+  isIndented?: boolean;
+  trailing?: string;
+  isExpanded?: boolean;
+  onSelect: () => void;
+}
+
+function MenuButton({ label, isDanger = false, isIndented = false, trailing, isExpanded, onSelect }: MenuButtonProps) {
   const [isHovered, setIsHovered] = useState(false);
   return (
     <button
       type="button"
       role="menuitem"
+      aria-haspopup={isExpanded === undefined ? undefined : 'menu'}
+      aria-expanded={isExpanded}
       onClick={onSelect}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
@@ -62,15 +77,60 @@ function MenuItem({ action, onSelect }: { action: ContextMenuAction; onSelect: (
         background: isHovered ? colors.panelHover : 'transparent',
         border: 'none',
         borderRadius: 6,
-        color: action === 'remove' || action === 'remove-label' ? colors.dangerText : colors.text,
-        padding: '0.4rem 0.7rem',
+        color: isDanger ? colors.dangerText : colors.text,
+        padding: isIndented ? '0.4rem 0.7rem 0.4rem 1.4rem' : '0.4rem 0.7rem',
         textAlign: 'left',
         cursor: 'pointer',
         fontSize: 'inherit',
+        display: 'flex',
+        justifyContent: 'space-between',
+        gap: '1rem',
       }}
     >
-      {CONTEXT_MENU_ACTION_LABELS[action]}
+      {label}
+      {trailing && (
+        <span
+          aria-hidden="true"
+          style={{ display: 'inline-block', transform: isExpanded ? 'rotate(90deg)' : 'none', transition: `transform ${SUBMENU_ANIMATION_MS}ms ease` }}
+        >
+          {trailing}
+        </span>
+      )}
     </button>
+  );
+}
+
+function MenuItem({ action, onSelect }: { action: ContextMenuAction; onSelect: () => void }) {
+  return <MenuButton label={CONTEXT_MENU_ACTION_LABELS[action]} isDanger={action === 'remove' || action === 'remove-label'} onSelect={onSelect} />;
+}
+
+interface SequencerItemProps {
+  item: SequencerMenuItem;
+  onOrder: (order: SequencerOrder) => void;
+}
+
+function SequencerItem({ item, onOrder }: SequencerItemProps) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const { order, children } = item;
+  if (!children) return <MenuButton label={item.label} onSelect={() => order && onOrder(order)} />;
+  return (
+    <div onMouseEnter={() => setIsExpanded(true)} onMouseLeave={() => setIsExpanded(false)}>
+      <MenuButton label={item.label} trailing="▸" isExpanded={isExpanded} onSelect={() => setIsExpanded((previous) => !previous)} />
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateRows: isExpanded ? '1fr' : '0fr',
+          visibility: isExpanded ? 'visible' : 'hidden',
+          transition: `grid-template-rows ${SUBMENU_ANIMATION_MS}ms ease, visibility 0s linear ${isExpanded ? 0 : SUBMENU_ANIMATION_MS}ms`,
+        }}
+      >
+        <div style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {children.map((child) => (
+            <MenuButton key={child.label} label={child.label} isIndented onSelect={() => child.order && onOrder(child.order)} />
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -156,7 +216,7 @@ function LabelEditor({ label, onApply, onCancel }: LabelEditorProps) {
   );
 }
 
-export default function SimulatorContextMenu({ x, y, actions, label, onAction, onApplyLabel, onClose }: Props) {
+export default function SimulatorContextMenu({ x, y, actions, sequencerItems, label, onAction, onSequencerOrder, onApplyLabel, onClose }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [isEditingLabel, setIsEditingLabel] = useState(false);
   const [position, setPosition] = useState({ left: x, top: y });
@@ -164,11 +224,17 @@ export default function SimulatorContextMenu({ x, y, actions, label, onAction, o
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (!menu) return;
-    const { width, height } = menu.getBoundingClientRect();
-    setPosition({
-      left: Math.max(VIEWPORT_MARGIN, Math.min(x, window.innerWidth - width - VIEWPORT_MARGIN)),
-      top: Math.max(VIEWPORT_MARGIN, Math.min(y, window.innerHeight - height - VIEWPORT_MARGIN)),
-    });
+    function keepInsideViewport() {
+      const { width, height } = menu!.getBoundingClientRect();
+      setPosition({
+        left: Math.max(VIEWPORT_MARGIN, Math.min(x, window.innerWidth - width - VIEWPORT_MARGIN)),
+        top: Math.max(VIEWPORT_MARGIN, Math.min(y, window.innerHeight - height - VIEWPORT_MARGIN)),
+      });
+    }
+    keepInsideViewport();
+    const observer = new ResizeObserver(keepInsideViewport);
+    observer.observe(menu);
+    return () => observer.disconnect();
   }, [x, y, isEditingLabel]);
 
   useEffect(() => {
@@ -228,7 +294,15 @@ export default function SimulatorContextMenu({ x, y, actions, label, onAction, o
       {isEditingLabel ? (
         <LabelEditor label={label} onApply={onApplyLabel} onCancel={onClose} />
       ) : (
-        actions.map((action) => <MenuItem key={action} action={action} onSelect={() => choose(action)} />)
+        <>
+          {sequencerItems.map((item) => (
+            <SequencerItem key={item.label} item={item} onOrder={onSequencerOrder} />
+          ))}
+          {sequencerItems.length > 0 && <div role="separator" style={{ height: 1, margin: '0.2rem 0.4rem', background: colors.border }} />}
+          {actions.map((action) => (
+            <MenuItem key={action} action={action} onSelect={() => choose(action)} />
+          ))}
+        </>
       )}
     </div>
   );

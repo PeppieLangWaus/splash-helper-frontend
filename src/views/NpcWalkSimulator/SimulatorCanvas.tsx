@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import type { PointerEvent, RefObject } from 'react';
-import { fitCamera, rotationMatrix, screenToWorld, turnsForTop, visibleWorldBounds, zoomCameraAt, zoomLimits } from './camera';
-import type { Camera, CompassDirection } from './camera';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { CSSProperties, PointerEvent, RefObject } from 'react';
+import { VIEW_INSETS, easeInOutCubic, fitCamera, interpolateCamera, rotationMatrix, screenToWorld, turnsForTop, visibleWorldBounds, zoomCameraAt, zoomLimits } from './camera';
+import type { Camera, CompassDirection, ViewInsets } from './camera';
 import { DEFAULT_OBSTACLE_STYLE, drawSimulation } from './drawSimulation';
 import type { ObstacleStyle } from './drawSimulation';
+import { subscribeToClickImageLoads } from './drawClicks';
+import { subscribeToSpellImageLoads } from './drawSpells';
 import { subscribeToMapImageLoads } from './mapLayer';
 import type { SimulationView } from './drawSimulation';
 import { visibleTileBounds, worldRectOfTiles } from './guideView';
@@ -21,12 +23,28 @@ const LEFT_BUTTON = 0;
 const MIDDLE_BUTTON = 1;
 const RIGHT_BUTTON = 2;
 const CLICK_MOVE_TOLERANCE_PX = 4;
+const CAMERA_TRANSITION_MS = 900;
+
+/** When the latest tick ran and how long the models take to slide to their new true tiles. */
+export interface TickMotion {
+  startedAt: number;
+  durationMs: number;
+}
+
+function motionProgress(motion: TickMotion | null): number {
+  if (!motion) return 1;
+  return Math.min(1, Math.max(0, (performance.now() - motion.startedAt) / motion.durationMs));
+}
 
 interface Props {
-  view: Omit<SimulationView, 'viewport' | 'zoom' | 'turns' | 'obstacleStyle'>;
+  view: Omit<SimulationView, 'viewport' | 'zoom' | 'turns' | 'obstacleStyle' | 'progress'>;
+  motion: TickMotion | null;
   top: CompassDirection;
   frame: number;
   focusBounds: TileBounds;
+  insets?: ViewInsets;
+  /** When this changes (compared by identity), the camera glides from where it is to the one that fits `focusBounds`, instead of jumping. */
+  transitionKey?: unknown;
   freezeCameraOnClick: boolean;
   visibleTilesRef?: RefObject<(() => TileBounds) | null>;
   camera: Camera | null;
@@ -38,6 +56,7 @@ interface Props {
   onBrushPreview: (line: BrushLine) => void;
   onBrushCommit: (line: BrushLine) => void;
   onContextMenuRequest?: (target: PointerTarget, point: { x: number; y: number }) => void;
+  pickCursor?: CSSProperties['cursor'];
 }
 
 export interface PointerModifiers {
@@ -53,7 +72,8 @@ function obstacleStyleOf(canvas: HTMLCanvasElement): ObstacleStyle {
   const styles = getComputedStyle(canvas);
   const fill = styles.getPropertyValue('--simulator-obstacle-fill').trim() || DEFAULT_OBSTACLE_STYLE.fill;
   const previewFill = styles.getPropertyValue('--simulator-obstacle-preview-fill').trim() || fill;
-  return { fill, previewFill };
+  const border = styles.getPropertyValue('--simulator-obstacle-border').trim() || DEFAULT_OBSTACLE_STYLE.border;
+  return { fill, previewFill, border };
 }
 
 interface BrushDrag {
@@ -72,9 +92,12 @@ interface PanDrag {
 
 export default function SimulatorCanvas({
   view,
+  motion,
   top,
   frame,
   focusBounds,
+  insets = VIEW_INSETS,
+  transitionKey,
   freezeCameraOnClick,
   visibleTilesRef,
   camera: cameraOverride,
@@ -86,6 +109,7 @@ export default function SimulatorCanvas({
   onBrushPreview,
   onBrushCommit,
   onContextMenuRequest,
+  pickCursor,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -95,15 +119,41 @@ export default function SimulatorCanvas({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const [mapImagesLoaded, setMapImagesLoaded] = useState(0);
+  const [gliding, setGliding] = useState<Camera | null>(null);
 
   const turns = turnsForTop(top);
-  const fit = fitCamera(size.width, size.height, worldRectOfTiles(focusBounds), undefined, turns);
-  const camera = cameraOverride ?? fit;
+  const fit = fitCamera(size.width, size.height, worldRectOfTiles(focusBounds), insets, turns);
+  const camera = cameraOverride ?? gliding ?? fit;
   const { minZoom, maxZoom } = zoomLimits(fit);
 
-  const latestRef = useRef({ camera, minZoom, maxZoom, onCameraChange });
+  const latestRef = useRef({ camera, fit, size, turns, minZoom, maxZoom, onCameraChange });
+  const seenTransitionKeyRef = useRef(transitionKey);
+  const glideFrameRef = useRef(0);
+
+  useLayoutEffect(() => {
+    if (Object.is(seenTransitionKeyRef.current, transitionKey)) return;
+    seenTransitionKeyRef.current = transitionKey;
+    const { camera: from, size: viewSize } = latestRef.current;
+    cancelAnimationFrame(glideFrameRef.current);
+    if (viewSize.width === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const startedAt = performance.now();
+    function glide(now: number) {
+      const latest = latestRef.current;
+      const progress = Math.min(1, (now - startedAt) / CAMERA_TRANSITION_MS);
+      if (progress >= 1) {
+        setGliding(null);
+        return;
+      }
+      setGliding(interpolateCamera(from, latest.fit, easeInOutCubic(progress), latest.size.width, latest.size.height, latest.turns));
+      glideFrameRef.current = requestAnimationFrame(glide);
+    }
+    glide(startedAt);
+  }, [transitionKey]);
+
+  useEffect(() => () => cancelAnimationFrame(glideFrameRef.current), []);
+
   useEffect(() => {
-    latestRef.current = { camera, minZoom, maxZoom, onCameraChange };
+    latestRef.current = { camera, fit, size, turns, minZoom, maxZoom, onCameraChange };
   });
 
   useEffect(() => {
@@ -148,15 +198,20 @@ export default function SimulatorCanvas({
 
   useEffect(() => {
     let pendingFrame = 0;
-    const unsubscribe = subscribeToMapImageLoads(() => {
+    const redrawOnImageLoad = () => {
       if (pendingFrame !== 0) return;
       pendingFrame = requestAnimationFrame(() => {
         pendingFrame = 0;
         setMapImagesLoaded((count) => count + 1);
       });
-    });
+    };
+    const unsubscribeMap = subscribeToMapImageLoads(redrawOnImageLoad);
+    const unsubscribeSpells = subscribeToSpellImageLoads(redrawOnImageLoad);
+    const unsubscribeClicks = subscribeToClickImageLoads(redrawOnImageLoad);
     return () => {
-      unsubscribe();
+      unsubscribeMap();
+      unsubscribeSpells();
+      unsubscribeClicks();
       cancelAnimationFrame(pendingFrame);
     };
   }, []);
@@ -166,20 +221,27 @@ export default function SimulatorCanvas({
     const context = canvas?.getContext('2d');
     if (!canvas || !context) return;
     const pixelRatio = window.devicePixelRatio || 1;
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.fillStyle = colors.bg;
-    context.fillRect(0, 0, canvas.width, canvas.height);
     const scale = camera.zoom * pixelRatio;
     const { a, b, c, d } = rotationMatrix(turns);
-    context.setTransform(a * scale, b * scale, c * scale, d * scale, camera.panX * pixelRatio, camera.panY * pixelRatio);
-    drawSimulation(context, {
-      ...view,
-      zoom: camera.zoom,
-      turns,
-      obstacleStyle: obstacleStyleOf(canvas),
-      viewport: visibleWorldBounds(camera, size.width, size.height, turns),
-    });
-  }, [view, frame, camera, size, turns, mapImagesLoaded]);
+    const obstacleStyle = obstacleStyleOf(canvas);
+    const viewport = visibleWorldBounds(camera, size.width, size.height, turns);
+
+    const paintedTick = view.simulation.tick;
+    let animationFrame = 0;
+    function paint() {
+      // The simulation is advanced in place before React re-renders, so a frame from the last tick must not draw the new tick with its old progress.
+      if (view.simulation.tick !== paintedTick) return;
+      const progress = motionProgress(motion);
+      context!.setTransform(1, 0, 0, 1, 0, 0);
+      context!.fillStyle = colors.bg;
+      context!.fillRect(0, 0, canvas!.width, canvas!.height);
+      context!.setTransform(a * scale, b * scale, c * scale, d * scale, camera.panX * pixelRatio, camera.panY * pixelRatio);
+      drawSimulation(context!, { ...view, zoom: camera.zoom, turns, obstacleStyle, viewport, progress });
+      if (progress < 1) animationFrame = requestAnimationFrame(paint);
+    }
+    paint();
+    return () => cancelAnimationFrame(animationFrame);
+  }, [view, frame, motion, camera, size, turns, mapImagesLoaded]);
 
   function localPoint(event: PointerEvent<HTMLCanvasElement>): { x: number; y: number } {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -198,7 +260,7 @@ export default function SimulatorCanvas({
 
   function brushLineToPointer(drag: BrushDrag, event: PointerEvent<HTMLCanvasElement>): BrushLine {
     const world = worldPoint(event);
-    return brushLine(drag.start, vertexFromWorldPoint(world.x, world.y));
+    return brushLine(drag.start, vertexFromWorldPoint(world.x, world.y), world);
   }
 
   function handlePointerDown(event: PointerEvent<HTMLCanvasElement>) {
@@ -273,7 +335,7 @@ export default function SimulatorCanvas({
     setIsPanning(false);
   }
 
-  const cursor = isPanning ? 'grabbing' : 'crosshair';
+  const cursor = isPanning ? 'grabbing' : (pickCursor ?? 'crosshair');
 
   return (
     <div ref={containerRef} style={{ position: 'absolute', inset: 0 }}>

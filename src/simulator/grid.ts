@@ -7,6 +7,8 @@ export interface WallEdge {
   y: number;
   side: WallSide;
   low?: boolean;
+  /** The wall stands in the tile north or east of its edge instead of the tile it is stored on; only its drawing differs. */
+  farSide?: boolean;
 }
 
 export interface DoorSwing {

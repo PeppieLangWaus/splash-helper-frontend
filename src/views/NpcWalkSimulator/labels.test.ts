@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { SimulationSetup } from '../../simulator/simulation';
-import { MAX_LABEL_LENGTH, MAX_TILE_LABELS, isShownAlways, normalizeLabel, tileLabelAt, withNpcLabel, withTileLabel, withoutTileLabel } from './labels';
+import { MAX_LABEL_LENGTH, MAX_TILE_LABELS, isShownAlways, normalizeLabel, tileLabelAt, withActorLabel, withNpcLabel, withPlayerLabel, withTileLabel, withTileLabelToggled, withoutTileLabel } from './labels';
 
-const setup: SimulationSetup = { blockedTiles: [], npcs: [{ spawn: { x: 0, y: 0 } }, { spawn: { x: 3, y: 3 } }], players: [] };
+const setup: SimulationSetup = { blockedTiles: [], npcs: [{ spawn: { x: 0, y: 0 } }, { spawn: { x: 3, y: 3 } }], players: [{ tile: { x: 1, y: 1 } }, { tile: { x: 2, y: 2 } }] };
 
 describe('isShownAlways', () => {
-  it('shows one and two character labels permanently and longer ones only on hover', () => {
+  it('shows labels of up to three characters permanently and longer ones only on hover', () => {
     expect(isShownAlways('A')).toBe(true);
     expect(isShownAlways('b2')).toBe(true);
-    expect(isShownAlways('abc')).toBe(false);
+    expect(isShownAlways('abc')).toBe(true);
+    expect(isShownAlways('abcd')).toBe(false);
   });
 });
 
@@ -28,16 +29,26 @@ describe('tile labels', () => {
     expect(replaced.tileLabels).toEqual([{ x: 2, y: -1, text: 'A' }]);
   });
 
-  it('removes the label when the text is empty', () => {
-    const added = withTileLabel(setup, { x: 1, y: 1 }, 'X');
-    expect(withTileLabel(added, { x: 1, y: 1 }, '  ').tileLabels).toEqual([]);
-    expect(withoutTileLabel(added, { x: 1, y: 1 }).tileLabels).toEqual([]);
+  it('keeps a label whose text is empty and removes labels only explicitly', () => {
+    const marker = withTileLabel(setup, { x: 1, y: 1 }, '  ');
+    expect(marker.tileLabels).toEqual([{ x: 1, y: 1, text: '' }]);
+    expect(withTileLabel(withTileLabel(setup, { x: 1, y: 1 }, 'X'), { x: 1, y: 1 }, '').tileLabels).toEqual([{ x: 1, y: 1, text: '' }]);
+    expect(withTileLabel(setup, { x: 2, y: 2 }, '', '#ff0000').tileLabels).toEqual([{ x: 2, y: 2, text: '', color: '#ff0000' }]);
+    expect(withoutTileLabel(marker, { x: 1, y: 1 }).tileLabels).toEqual([]);
+    expect(withoutTileLabel(setup, { x: 1, y: 1 })).toBe(setup);
+  });
+
+  it('toggles a label off when the same text is applied again', () => {
+    const added = withTileLabelToggled(setup, { x: 1, y: 1 }, 'X');
+    expect(added.tileLabels).toEqual([{ x: 1, y: 1, text: 'X' }]);
+    expect(withTileLabelToggled(added, { x: 1, y: 1 }, ' X ').tileLabels).toEqual([]);
+    expect(withTileLabelToggled(added, { x: 1, y: 1 }, 'Y').tileLabels).toEqual([{ x: 1, y: 1, text: 'Y' }]);
+    expect(withTileLabelToggled(withTileLabelToggled(setup, { x: 1, y: 1 }, ''), { x: 1, y: 1 }, '').tileLabels).toEqual([]);
   });
 
   it('returns the same setup when nothing changes', () => {
     const added = withTileLabel(setup, { x: 1, y: 1 }, 'X');
     expect(withTileLabel(added, { x: 1, y: 1 }, 'X')).toBe(added);
-    expect(withTileLabel(setup, { x: 1, y: 1 }, '')).toBe(setup);
   });
 
   it('refuses a new label past the limit but still edits existing ones', () => {
@@ -81,5 +92,26 @@ describe('label colours', () => {
     expect('labelColor' in withNpcLabel(coloured, 0, 'Knight', null).npcs[0]).toBe(false);
     const removed = withNpcLabel(coloured, 0, '');
     expect('label' in removed.npcs[0] || 'labelColor' in removed.npcs[0]).toBe(false);
+  });
+});
+
+describe('withPlayerLabel', () => {
+  it('labels one player and leaves the others and the NPCs alone', () => {
+    const labelled = withPlayerLabel(setup, 1, '  Bind ', '#ff8800');
+    expect(labelled.players[1]).toMatchObject({ label: 'Bind', labelColor: '#ff8800' });
+    expect(labelled.players[0]).toBe(setup.players[0]);
+    expect(labelled.npcs).toBe(setup.npcs);
+  });
+
+  it('removes the label and its colour when the text is emptied', () => {
+    const cleared = withPlayerLabel(withPlayerLabel(setup, 0, 'A', '#ff8800'), 0, '');
+    expect(cleared.players[0]).not.toHaveProperty('label');
+    expect(cleared.players[0]).not.toHaveProperty('labelColor');
+  });
+
+  it('returns the same setup when nothing changes or the player does not exist', () => {
+    expect(withPlayerLabel(setup, 0, '')).toBe(setup);
+    expect(withPlayerLabel(setup, 9, 'x')).toBe(setup);
+    expect(withActorLabel(setup, { kind: 'npc', index: 9 }, 'x')).toBe(setup);
   });
 });

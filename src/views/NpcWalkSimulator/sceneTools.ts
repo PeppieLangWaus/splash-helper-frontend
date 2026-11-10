@@ -99,7 +99,7 @@ export const SCENE_TOOL_GROUPS: ReadonlyArray<SceneToolGroup> = [
     icon: 'label',
     digit: '6',
     variants: [
-      { id: 'label', label: 'Label', icon: 'label', hint: 'Type the text in the settings, then click a tile or an NPC to give it that label. Labels of one or two characters are always shown, longer ones when you hover. Click with empty text to remove a label; hold Shift to label the tile under an NPC instead of the NPC.' },
+      { id: 'label', label: 'Label', icon: 'label', hint: 'Type the text in the settings, then click a tile, an NPC or a player to give it that label. Labels of up to three characters are always shown, longer ones when you hover. The text can be empty, which gives a plain tile marker. Click a tile again with the same text to remove its label; hold Shift to label the tile under an NPC or player instead of the creature.' },
     ],
   },
 ];

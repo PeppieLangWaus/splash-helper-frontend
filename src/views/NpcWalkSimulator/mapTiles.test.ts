@@ -4,6 +4,7 @@ import {
   MAX_ZOOM_LEVEL,
   MIN_ZOOM_LEVEL,
   gameTileBoundsOf,
+  hasIconFreeTiles,
   tileImageUrl,
   tileImagesCovering,
   worldRectOfTileImage,
@@ -89,5 +90,17 @@ describe('tileImageUrl', () => {
     expect(tileImageUrl(DEFAULT_TILE_BASE_URL, { plane: 1, zoomLevel: 9, column: 3, row: 4 })).toBe(
       `${DEFAULT_TILE_BASE_URL}/1/9/3/4.png`,
     );
+  });
+});
+
+describe('hasIconFreeTiles', () => {
+  it('needs the tile set to be hosted', () => {
+    expect(hasIconFreeTiles(undefined, 0)).toBe(false);
+    expect(hasIconFreeTiles('', 0)).toBe(false);
+    expect(hasIconFreeTiles('https://tiles.example.com/noicons', 0)).toBe(true);
+  });
+
+  it('only covers the ground floor', () => {
+    expect(hasIconFreeTiles('https://tiles.example.com/noicons', 1)).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fitCamera } from './camera';
 import { CELL_SIZE } from './drawSimulation';
-import { FIT_GUIDE_VIEW, constrainedBounds, guideViewBounds, visibleTileBounds, worldRectOfTiles } from './guideView';
+import { FIT_GUIDE_VIEW, boundsOfTileRect, constrainedBounds, guideViewBounds, visibleTileBounds, worldRectOfTiles } from './guideView';
 
 const sceneBounds = { minX: -10, maxX: 10, minY: -10, maxY: 10 };
 const players = [
@@ -75,5 +75,17 @@ describe('constrainedBounds', () => {
   it('drags the opposite bound along when an edit would cross it', () => {
     expect(constrainedBounds(bounds, 'minX', 15)).toEqual({ ...bounds, minX: 15, maxX: 15 });
     expect(constrainedBounds(bounds, 'maxY', -5)).toEqual({ ...bounds, minY: -5, maxY: -5 });
+  });
+});
+
+describe('boundsOfTileRect', () => {
+  it('covers both corner tiles whichever way the box was dragged', () => {
+    const expected = { minX: -2, maxX: 5, minY: 1, maxY: 4 };
+    expect(boundsOfTileRect({ from: { x: -2, y: 1 }, to: { x: 5, y: 4 } })).toEqual(expected);
+    expect(boundsOfTileRect({ from: { x: 5, y: 4 }, to: { x: -2, y: 1 } })).toEqual(expected);
+  });
+
+  it('is a single tile when the box was not dragged', () => {
+    expect(boundsOfTileRect({ from: { x: 3, y: 3 }, to: { x: 3, y: 3 } })).toEqual({ minX: 3, maxX: 3, minY: 3, maxY: 3 });
   });
 });

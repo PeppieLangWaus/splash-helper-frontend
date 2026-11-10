@@ -130,3 +130,25 @@ export function visibleWorldBounds(
     bottom: Math.max(...corners.map((corner) => corner.y)),
   };
 }
+
+export function easeInOutCubic(progress: number): number {
+  return progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2;
+}
+
+/**
+ * A camera part of the way from `from` to `to`. The point at the middle of the view glides in a straight line while the zoom changes
+ * by a constant factor per step of progress, so a zoom-out and a zoom-in look equally fast and nothing swings sideways.
+ */
+export function interpolateCamera(from: Camera, to: Camera, progress: number, viewWidth: number, viewHeight: number, turns: QuarterTurns): Camera {
+  if (progress <= 0) return from;
+  if (progress >= 1) return to;
+  const fromCentre = screenToWorld(from, viewWidth / 2, viewHeight / 2, turns);
+  const toCentre = screenToWorld(to, viewWidth / 2, viewHeight / 2, turns);
+  const zoom = from.zoom * (to.zoom / from.zoom) ** progress;
+  const centre = {
+    x: fromCentre.x + (toCentre.x - fromCentre.x) * progress,
+    y: fromCentre.y + (toCentre.y - fromCentre.y) * progress,
+  };
+  const turned = rotatePoint(turns, centre.x, centre.y);
+  return { zoom, panX: viewWidth / 2 - turned.x * zoom, panY: viewHeight / 2 - turned.y * zoom };
+}

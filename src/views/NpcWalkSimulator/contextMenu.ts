@@ -1,4 +1,4 @@
-export type ContextMenuAction = 'set-label' | 'edit-label' | 'remove-label' | 'walk-here' | 'remove' | 'open-door' | 'close-door';
+export type ContextMenuAction = 'set-label' | 'edit-label' | 'remove-label' | 'walk-here' | 'remove' | 'open-door' | 'close-door' | 'copy-coordinates';
 
 export interface ContextMenuFacts {
   hasLabel: boolean;
@@ -15,6 +15,7 @@ export const CONTEXT_MENU_ACTION_LABELS: Record<ContextMenuAction, string> = {
   remove: 'Remove',
   'open-door': 'Open door',
   'close-door': 'Close door',
+  'copy-coordinates': 'Copy coordinates',
 };
 
 export function contextMenuActions({ hasLabel, canWalk, hasRemovable, doorIsOpen }: ContextMenuFacts): ContextMenuAction[] {
@@ -22,5 +23,6 @@ export function contextMenuActions({ hasLabel, canWalk, hasRemovable, doorIsOpen
   if (canWalk) actions.push('walk-here');
   if (hasRemovable) actions.push('remove');
   if (doorIsOpen !== null) actions.push(doorIsOpen ? 'close-door' : 'open-door');
+  actions.push('copy-coordinates');
   return actions;
 }

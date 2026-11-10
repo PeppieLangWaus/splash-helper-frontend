@@ -4,12 +4,12 @@ import type { SimulationSetup } from '../../simulator/simulation';
 import type { Tile } from '../../simulator/tile';
 import { colors, fontSerif } from '../../theme';
 import type { NpcOverlayVisibility } from './drawSimulation';
-import { addActionError, nextDiagonalSwing, removeActionError, withPlayerAttack, withoutNpcAction, withoutPlayer, withoutPlayerAction } from './editorTools';
+import { addActionError, nextDiagonalSwing, removeActionError, withPlayerAttack, withSwampbark, withoutNpcAction, withoutPlayer, withoutPlayerAction } from './editorTools';
 import MaterialIcon from './MaterialIcon';
 import NpcSettings from './NpcSettings';
 import { describeSelectable } from './selection';
 import type { Selectable } from './selection';
-import { MAX_LABEL_LENGTH, withNpcLabel, withoutTileLabel } from './labels';
+import { MAX_LABEL_LENGTH, withNpcLabel, withPlayerLabel, withoutTileLabel } from './labels';
 import { groupOfTool, variantOfTool } from './sceneTools';
 import type { SceneToolId } from './sceneTools';
 import { Field, HelpTip, SectionTitle, ToggleSwitch } from './settingsFields';
@@ -100,6 +100,7 @@ interface Props {
   onSelectPlayer: (index: number | null) => void;
   playerSpeed: 1 | 2 | null;
   onTogglePlayerSpeed: () => void;
+  onTogglePlayerTrueTile: (shown: boolean) => void;
   pathTick: number;
   onPathTickChange: (tick: number) => void;
   walkNow: boolean;
@@ -113,7 +114,7 @@ function LabelRow({ where, text, onRemove }: { where: string; text: string; onRe
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', color: colors.textMuted }}>
       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={text}>
-        {where}: {text}
+        {where}: {text === '' ? '(empty)' : text}
       </span>
       <button type="button" style={smallButtonStyle} onClick={onRemove}>
         Remove
@@ -158,30 +159,35 @@ export default function ToolSettings(props: Props) {
       case 'label': {
         const tileLabels = setup.tileLabels ?? [];
         const npcLabels = setup.npcs.flatMap((npc, index) => (npc.label ? [{ index, text: npc.label }] : []));
+        const playerLabels = setup.players.flatMap((player, index) => (player.label ? [{ index, text: player.label }] : []));
+        const creatureLabelCount = npcLabels.length + playerLabels.length;
         return (
           <>
-            <SectionTitle help="Click a tile or an NPC to give it this text. Labels of one or two characters are always shown; longer ones appear when you hover. Clicking with empty text removes the label. Shift + click labels the tile under an NPC instead of the NPC.">
+            <SectionTitle help="Click a tile, an NPC or a player to give it this text. Labels of up to three characters are always shown; longer ones appear when you hover. The text can be empty for a plain tile marker. Clicking a tile again with the same text removes its label. Shift + click labels the tile under an NPC or player instead of the creature.">
               New label
             </SectionTitle>
             <input
               type="text"
               aria-label="Label text"
-              placeholder="Text, empty removes"
+              placeholder="Text, may be empty"
               maxLength={MAX_LABEL_LENGTH}
               style={{ ...fieldInputStyle, width: '100%', boxSizing: 'border-box' }}
               value={props.labelText}
               onChange={(event) => props.onLabelTextChange(event.target.value)}
             />
             <SectionTitle>Labels</SectionTitle>
-            {tileLabels.length + npcLabels.length === 0 && <span style={{ color: colors.textFaint, fontSize: '0.82rem' }}>No labels yet.</span>}
+            {tileLabels.length + creatureLabelCount === 0 && <span style={{ color: colors.textFaint, fontSize: '0.82rem' }}>No labels yet.</span>}
             {npcLabels.slice(0, MAX_LISTED_LABELS).map(({ index, text }) => (
               <LabelRow key={`npc-${index}`} where={`NPC ${index}`} text={text} onRemove={() => onSetupChange(withNpcLabel(setup, index, ''))} />
             ))}
-            {tileLabels.slice(0, Math.max(0, MAX_LISTED_LABELS - npcLabels.length)).map((label) => (
+            {playerLabels.slice(0, Math.max(0, MAX_LISTED_LABELS - npcLabels.length)).map(({ index, text }) => (
+              <LabelRow key={`player-${index}`} where={`Player ${index}`} text={text} onRemove={() => onSetupChange(withPlayerLabel(setup, index, ''))} />
+            ))}
+            {tileLabels.slice(0, Math.max(0, MAX_LISTED_LABELS - creatureLabelCount)).map((label) => (
               <LabelRow key={`${label.x},${label.y}`} where={`(${label.x}, ${label.y})`} text={label.text} onRemove={() => onSetupChange(withoutTileLabel(setup, label))} />
             ))}
-            {tileLabels.length + npcLabels.length > MAX_LISTED_LABELS && (
-              <span style={{ color: colors.textFaint, fontSize: '0.82rem' }}>and {tileLabels.length + npcLabels.length - MAX_LISTED_LABELS} more</span>
+            {tileLabels.length + creatureLabelCount > MAX_LISTED_LABELS && (
+              <span style={{ color: colors.textFaint, fontSize: '0.82rem' }}>and {tileLabels.length + creatureLabelCount - MAX_LISTED_LABELS} more</span>
             )}
           </>
         );
@@ -290,12 +296,43 @@ export default function ToolSettings(props: Props) {
             )}
             {player && index !== null && (
               <>
+                <Field label="Label">
+                  <input
+                    type="text"
+                    placeholder="Shown on the player"
+                    maxLength={MAX_LABEL_LENGTH}
+                    style={{ ...fieldInputStyle, width: 130 }}
+                    value={player.label ?? ''}
+                    onChange={(event) =>
+                      onSetupChange({
+                        ...setup,
+                        players: setup.players.map((existing, playerIndex) =>
+                          playerIndex === index ? { ...existing, label: event.target.value === '' ? undefined : event.target.value } : existing,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
                 {props.playerSpeed !== null && (
                   <ToggleSwitch
                     label={props.playerSpeed === 2 ? 'Running (2 tiles per tick)' : 'Walking (1 tile per tick)'}
                     checked={props.playerSpeed === 2}
                     onChange={props.onTogglePlayerSpeed}
                     title="Running covers two tiles per tick, walking one."
+                  />
+                )}
+                <ToggleSwitch
+                  label="True tile"
+                  checked={Boolean(player.showTrueTile)}
+                  onChange={props.onTogglePlayerTrueTile}
+                  title="Outlines the tile the game counts the player on. The square slides to it over the tick, so it trails the outline while the player moves."
+                />
+                {player.kind !== 'blocker' && (
+                  <ToggleSwitch
+                    label="Swampbark (longer binding spells)"
+                    checked={Boolean(player.swampbark)}
+                    onChange={(checked) => onSetupChange(withSwampbark(setup, index, checked))}
+                    title="Wearing swampbark makes binding spells freeze for 6 ticks longer"
                   />
                 )}
                 {player.kind !== 'blocker' && (

@@ -19,11 +19,11 @@ type TileSide = 'west' | 'east' | 'south' | 'north';
 function edgeOnSide(tile: Tile, side: TileSide): WallEdge {
   switch (side) {
     case 'west':
-      return { x: tile.x - 1, y: tile.y, side: 'east' };
+      return { x: tile.x - 1, y: tile.y, side: 'east', farSide: true };
     case 'east':
       return { x: tile.x, y: tile.y, side: 'east' };
     case 'south':
-      return { x: tile.x, y: tile.y - 1, side: 'north' };
+      return { x: tile.x, y: tile.y - 1, side: 'north', farSide: true };
     case 'north':
       return { x: tile.x, y: tile.y, side: 'north' };
   }

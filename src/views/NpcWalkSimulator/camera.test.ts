@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitCamera, rotatePoint, rotationMatrix, screenToWorld, turnsForTop, visibleWorldBounds, zoomCameraAt, zoomLimits } from './camera';
+import { easeInOutCubic, fitCamera, interpolateCamera, rotatePoint, rotationMatrix, screenToWorld, turnsForTop, visibleWorldBounds, zoomCameraAt, zoomLimits } from './camera';
 
 const noInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -103,5 +103,39 @@ describe('rotated views', () => {
     const bounds = visibleWorldBounds({ zoom: 1, panX: 0, panY: 0 }, 200, 100, 1);
     expect(bounds.right - bounds.left).toBe(100);
     expect(bounds.bottom - bounds.top).toBe(200);
+  });
+});
+
+describe('interpolateCamera', () => {
+  const from = { zoom: 1, panX: 0, panY: 0 };
+  const to = { zoom: 4, panX: -300, panY: -150 };
+
+  it('starts at the first camera and ends at the second', () => {
+    expect(interpolateCamera(from, to, 0, 400, 300, 0)).toEqual(from);
+    expect(interpolateCamera(from, to, 1, 400, 300, 0)).toEqual(to);
+  });
+
+  it('changes the zoom by the same factor at each step of progress', () => {
+    expect(interpolateCamera(from, to, 0.5, 400, 300, 0).zoom).toBeCloseTo(2);
+  });
+
+  it('moves the world point at the middle of the view in a straight line', () => {
+    for (const turns of [0, 1, 2, 3] as const) {
+      const start = screenToWorld(from, 200, 150, turns);
+      const end = screenToWorld(to, 200, 150, turns);
+      const middle = screenToWorld(interpolateCamera(from, to, 0.25, 400, 300, turns), 200, 150, turns);
+      expect(middle.x).toBeCloseTo(start.x + (end.x - start.x) * 0.25);
+      expect(middle.y).toBeCloseTo(start.y + (end.y - start.y) * 0.25);
+    }
+  });
+});
+
+describe('easeInOutCubic', () => {
+  it('runs from 0 to 1, slowly at both ends', () => {
+    expect(easeInOutCubic(0)).toBe(0);
+    expect(easeInOutCubic(0.5)).toBe(0.5);
+    expect(easeInOutCubic(1)).toBe(1);
+    expect(easeInOutCubic(0.1)).toBeLessThan(0.1);
+    expect(easeInOutCubic(0.9)).toBeGreaterThan(0.9);
   });
 });

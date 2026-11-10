@@ -251,6 +251,18 @@ describe('binding spells', () => {
     expect(state.npcs[0].frozenUntilTick).toBe(3 + ticks);
   });
 
+  it('remembers which spell landed on which NPC, and which spell froze it', () => {
+    const { state } = run(bindSetup([{ tile: { x: 10, y: 14 }, actions: cast(2, 'snare') }]), 4);
+    expect(state.players[0].lastAttack).toEqual({ kind: 'snare', npcIndex: 0 });
+    expect(state.players[0].lastAttackTick).toBe(3);
+    expect(state.npcs[0].frozenBy).toBe('snare');
+  });
+
+  it('records a splash as the last attack of an autocasting player', () => {
+    const { state } = run(setupWith({ tile: { x: 3, y: 0 }, actions: [{ tick: 1, type: 'attack', npcIndex: 0 }] }), 3);
+    expect(state.players[0].lastAttack).toEqual({ kind: 'splash', npcIndex: 0 });
+  });
+
   it('lands the spell the tick after it starts casting', () => {
     const { events } = run(bindSetup([{ tile: { x: 10, y: 14 }, actions: cast(4, 'bind') }]), 8);
     expect(bound(events).map((event) => event.tick)).toEqual([5]);

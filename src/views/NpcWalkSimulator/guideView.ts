@@ -2,6 +2,7 @@ import type { Tile, TileBounds } from '../../simulator/tile';
 import { screenToWorld, VIEW_INSETS } from './camera';
 import type { Camera, QuarterTurns, ViewInsets, WorldRect } from './camera';
 import { CELL_SIZE } from './drawSimulation';
+import type { TileRect } from './selection';
 
 export const MIN_FOLLOW_RADIUS = 2;
 export const MAX_FOLLOW_RADIUS = 30;
@@ -71,6 +72,15 @@ export function visibleTileBounds(
     maxX: Math.max(minX, Math.floor(right / CELL_SIZE + ROUNDING_TOLERANCE) - 1),
     minY,
     maxY: Math.max(minY, Math.floor(-top / CELL_SIZE + ROUNDING_TOLERANCE) - 1),
+  };
+}
+
+export function boundsOfTileRect({ from, to }: TileRect): TileBounds {
+  return {
+    minX: Math.min(from.x, to.x),
+    maxX: Math.max(from.x, to.x),
+    minY: Math.min(from.y, to.y),
+    maxY: Math.max(from.y, to.y),
   };
 }
 

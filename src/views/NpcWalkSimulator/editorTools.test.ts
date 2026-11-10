@@ -8,6 +8,7 @@ import {
   withDoors,
   withNpcStart,
   withNpcTarget,
+  withPlayerTrueTile,
   withoutNpc,
   withWalls,
   addActionError,
@@ -24,6 +25,7 @@ import {
   withoutPillar,
   isDoorTargetOpen,
   withDoorTargetToggled,
+  withQueuedAction,
 } from './editorTools';
 import type { PointerTarget } from './pointerTarget';
 
@@ -92,6 +94,13 @@ describe('doors', () => {
 
     const doored = applyEditorTool(empty, 'door', target());
     expect(withWalls(doored, [{ x: 4, y: 3, side: 'east' }])).toBe(doored);
+  });
+
+  it('moves a wall to the other tile of its edge when it is placed again from that side', () => {
+    const walled = withWalls({ blockedTiles: [], npcs: [], players: [] }, [{ x: 4, y: 3, side: 'east' }]);
+    const flipped = withWalls(walled, [{ x: 4, y: 3, side: 'east', farSide: true }]);
+    expect(flipped.walls).toEqual([{ x: 4, y: 3, side: 'east', farSide: true }]);
+    expect(withWalls(flipped, [{ x: 4, y: 3, side: 'east', farSide: true }])).toBe(flipped);
   });
 
   it('erases a door when the pointer is near its edge', () => {
@@ -353,6 +362,22 @@ describe('player action sequences', () => {
   });
 });
 
+describe('player true tile', () => {
+  const withPlayers: SimulationSetup = { ...empty, players: [{ tile: { x: 3, y: 3 } }, { tile: { x: 5, y: 5 }, kind: 'blocker' }] };
+
+  it('turns on and off for any player, leaving the others alone', () => {
+    const on = withPlayerTrueTile(withPlayers, 1, true);
+    expect(on.players[1].showTrueTile).toBe(true);
+    expect(on.players[0]).toBe(withPlayers.players[0]);
+    expect(withPlayerTrueTile(on, 1, false).players[1]).not.toHaveProperty('showTrueTile');
+  });
+
+  it('returns the same setup when nothing changes', () => {
+    expect(withPlayerTrueTile(withPlayers, 0, false)).toBe(withPlayers);
+    expect(withPlayerTrueTile(withPlayers, 9, true)).toBe(withPlayers);
+  });
+});
+
 describe('swampbark', () => {
   const withPlayers: SimulationSetup = { ...empty, players: [{ tile: { x: 3, y: 3 } }, { tile: { x: 5, y: 5 }, kind: 'blocker' }] };
 
@@ -365,6 +390,36 @@ describe('swampbark', () => {
 
   it('does not apply to blockers', () => {
     expect(withSwampbark(withPlayers, 1, true)).toBe(withPlayers);
+  });
+});
+
+describe('queuing an action', () => {
+  const withPlayer: SimulationSetup = { ...empty, players: [{ tile: { x: 1, y: 1 } }] };
+
+  it('adds a player action to that player’s timeline', () => {
+    const queued = withQueuedAction(withPlayer, { kind: 'player', index: 0 }, { tick: 3, type: 'attack', npcIndex: 0 });
+    expect('setup' in queued && queued.setup.players[0].actions).toEqual([{ tick: 3, type: 'attack', npcIndex: 0 }]);
+  });
+
+  it('adds an NPC walk to that NPC’s timeline', () => {
+    const queued = withQueuedAction(empty, { kind: 'npc', index: 0 }, { tick: 5, type: 'walk', to: { x: 2, y: 2 } });
+    expect('setup' in queued && queued.setup.npcs[0].actions).toEqual([{ tick: 5, type: 'walk', to: { x: 2, y: 2 } }]);
+  });
+
+  it('refuses a second action on the same tick', () => {
+    const first = withQueuedAction(withPlayer, { kind: 'player', index: 0 }, { tick: 3, type: 'walk', to: { x: 4, y: 4 } });
+    if (!('setup' in first)) throw new Error('expected the first walk to queue');
+    expect(withQueuedAction(first.setup, { kind: 'player', index: 0 }, { tick: 3, type: 'walk', to: { x: 5, y: 5 } })).toEqual({
+      error: 'Only one action fits in tick 3.',
+    });
+  });
+
+  it('refuses anything but a walk for an NPC', () => {
+    expect(withQueuedAction(empty, { kind: 'npc', index: 0 }, { tick: 1, type: 'attack', npcIndex: 0 })).toEqual({ error: 'NPCs can only walk.' });
+  });
+
+  it('says so when the actor no longer exists', () => {
+    expect(withQueuedAction(empty, { kind: 'player', index: 4 }, { tick: 1, type: 'walk', to: { x: 0, y: 0 } })).toEqual({ error: 'That player no longer exists.' });
   });
 });
 

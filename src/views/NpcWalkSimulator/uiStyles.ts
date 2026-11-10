@@ -15,6 +15,10 @@ export function buttonStyle(active: boolean): CSSProperties {
   };
 }
 
+export function iconButtonStyle(active: boolean): CSSProperties {
+  return { ...buttonStyle(active), display: 'inline-flex', alignItems: 'center', padding: '0.25rem' };
+}
+
 export const smallInputStyle: CSSProperties = {
   background: colors.inputBg,
   border: `1px solid ${colors.inputBorder}`,

@@ -106,6 +106,16 @@ describe('edge walls', () => {
 });
 
 describe('predictPath', () => {
+  it('steps around occupied tiles like the walking NPC does', () => {
+    const occupied = [{ x: 3, y: 3 }];
+    const isOccupied = (to: { x: number; y: number }) => occupied.some((tile) => tile.x === to.x && tile.y === to.y);
+    expect(predictPath(createGrid([]), { x: 2, y: 2 }, 1, [{ x: 5, y: 3 }], { isOccupied })).toEqual([
+      { x: 3, y: 2 },
+      { x: 4, y: 3 },
+      { x: 5, y: 3 },
+    ]);
+  });
+
   it('lists every tile the dumb pathfinder will step on', () => {
     const grid = createGrid([]);
     expect(predictPath(grid, { x: 2, y: 2 }, 1, [{ x: 5, y: 4 }])).toEqual([

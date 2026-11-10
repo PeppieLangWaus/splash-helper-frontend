@@ -29,13 +29,14 @@ import SceneToolBar from './SceneToolBar';
 import ShortcutsList from './ShortcutsList';
 import { hasToolSettings } from './toolSettingsVisibility';
 import TimeControls from './TimeControls';
+import { GUIDE_SIDEBAR_WIDTH, GUIDE_VIEW_INSETS, guideControlsColumnStyle, guideMapPanelStyle, guideStepsPanelStyle } from './barStyles';
 import ToolSettings from './ToolSettings';
 import type { DoorSwingChoice } from './ToolSettings';
-import { NumberField, ToggleSwitch } from './settingsFields';
+import { HelpTip, NumberField, ToggleSwitch } from './settingsFields';
 import type { Camera, CompassDirection } from './camera';
 import Compass from './Compass';
 import { loadViewTop, saveViewTop } from './viewOrientation';
-import { tileKey } from '../../simulator/grid';
+import { isDiagonalDoorOpen, isDoorOpen, tileKey } from '../../simulator/grid';
 import type { DiagonalSwing, DoorTarget } from '../../simulator/grid';
 import {
   applyEditorTool,
@@ -48,16 +49,22 @@ import {
   withDoors,
   withNpcAction,
   withPlayerAction,
+  withQueuedAction,
   withNpcTarget,
   withPlayerAttack,
+  withPlayerTrueTile,
   withoutNpc,
   withDoorTargetToggled,
   withWalls,
 } from './editorTools';
-import { loadDisplaySettings, saveDisplaySettings, withoutOverlaysAt } from './displaySettings';
-import type { MapSettings } from './displaySettings';
+import { HIDDEN_SCENE_DISPLAY, loadDisplaySettings, saveDisplaySettings, withoutOverlaysAt } from './displaySettings';
+import type { MapSettings, SceneDisplay } from './displaySettings';
+import { addedStructureCounts, withMapStructures } from './mapImport';
+import { canHideMapIcons } from './mapLayer';
+import { loadMapPixelGrid } from './mapPixelGrid';
+import { countStructures, describeStructureCounts, detectMapStructures } from './mapStructures';
 import { MAX_PLANE } from './mapTiles';
-import { ALL_OVERLAYS_VISIBLE } from './drawSimulation';
+import { DEFAULT_NPC_OVERLAYS } from './drawSimulation';
 import type { NpcOverlayVisibility } from './drawSimulation';
 import { DEFAULT_VARIANT_BY_GROUP, cycleVariant, groupForDigit, groupOfTool, isBrushSceneTool, paintToolFor, playerToolForKind } from './sceneTools';
 import type { SceneToolGroup, SceneToolId } from './sceneTools';
@@ -76,16 +83,18 @@ import {
 } from './selection';
 import type { Selectable, TileRect } from './selection';
 import { describeEvent } from './eventLog';
-import { tileLabelEntryAt, withNpcLabel, withTileLabel, withoutTileLabel } from './labels';
+import { creatureOf, tileLabelEntryAt, withActorLabel, withTileLabel, withTileLabelToggled, withoutTileLabel } from './labels';
+import type { LabelOwner } from './labels';
 import { contextMenuActions } from './contextMenu';
 import SimulatorContextMenu from './SimulatorContextMenu';
 import type { EditableLabel, PlainContextMenuAction } from './SimulatorContextMenu';
 import { PanelCard, PanelToggle } from './FloatingPanel';
 import type { PointerTarget } from './pointerTarget';
 import SimulatorCanvas from './SimulatorCanvas';
-import type { PointerModifiers } from './SimulatorCanvas';
+import type { PointerModifiers, TickMotion } from './SimulatorCanvas';
 import SequencePanel from './SequencePanel';
-import type { PickMode } from './SequencePanel';
+import { actionForPick, pickKindOf, sequencerMenuItems, sequencerPrompt, wrongPickMessage } from './sequencerMenu';
+import type { PendingSequencerOrder, SequencerActor, SequencerOrder } from './sequencerMenu';
 import SimulatorControls from './SimulatorControls';
 import { clearSavedScene, loadSavedScene, saveScene } from './sceneStorage';
 import { getGuideSimulatorScene, getSimulatorScene } from '../../api';
@@ -93,10 +102,11 @@ import type { SimulatorSceneDetail, SimulatorSceneSummary } from '../../api';
 import ScenesPanel from './ScenesPanel';
 import StepPicker from './StepPicker';
 import StepsPanel from './StepsPanel';
-import { FIT_GUIDE_VIEW, guideViewBounds } from './guideView';
+import { FIT_GUIDE_VIEW, boundsOfTileRect, guideViewBounds } from './guideView';
 import type { GuideView } from './guideView';
+import type { ViewTarget } from './StepsPanel';
 import { focusTileBounds } from './focusRegion';
-import { activeStepIndex } from './sceneSteps';
+import { activeStepIndex, guideViewAtStep, nextStepTick, previousStepTick, withStepAt } from './sceneSteps';
 import type { SceneStep } from './sceneSteps';
 import { useAuth } from '../../context/AuthContext';
 import { decodeSharedState, encodeSharedState, readGuideNameFromLocation, readSceneIdFromLocation, readSharedStateFromLocation, removeShareFromLocation } from './shareLink';
@@ -107,6 +117,7 @@ import type { BrushLine } from './wallLine';
 
 const MAX_LOGGED_EVENTS = 150;
 const MAX_REWIND_TICKS = 1000;
+const SEQUENCER_NOTICE_MS = 5000;
 const MAX_BATCH_TICKS = 5_000_000;
 
 const INITIAL_SETUP: SimulationSetup = {
@@ -119,7 +130,7 @@ const INITIAL_SETUP: SimulationSetup = {
 
 type PanelId = 'rules' | 'sequence' | 'steps' | 'view' | 'live' | 'heatmap' | 'despawn' | 'log' | 'share' | 'shortcuts';
 
-type DragState = { kind: 'marquee'; from: Tile; additive: boolean } | { kind: 'move'; item: Selectable; hasMoved: boolean };
+type DragState = { kind: 'marquee'; from: Tile; additive: boolean } | { kind: 'view-region'; from: Tile } | { kind: 'import-area'; from: Tile } | { kind: 'move'; item: Selectable; hasMoved: boolean };
 
 interface ContextMenuState {
   point: { x: number; y: number };
@@ -127,6 +138,8 @@ interface ContextMenuState {
 }
 
 const MAX_UNDO_STEPS = 100;
+
+const PICK_CURSORS = { tile: 'cell', npc: 'pointer', door: 'pointer' } as const;
 
 const READ_ONLY_KEY_CODES = ['Space', 'ArrowRight', 'ArrowLeft'];
 
@@ -171,8 +184,8 @@ function StatRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
-  return <ToggleSwitch label={label} checked={checked} onChange={onChange} />;
+function Checkbox({ label, checked, help, onChange }: { label: string; checked: boolean; help?: ReactNode; onChange: (checked: boolean) => void }) {
+  return <ToggleSwitch label={label} checked={checked} help={help} onChange={onChange} />;
 }
 
 function Hint({ children }: { children: ReactNode }) {
@@ -274,6 +287,7 @@ function sameHoverTarget(a: PointerTarget | null, b: PointerTarget | null): bool
     sameTile(a.tile, b.tile) &&
     a.isNearEdge === b.isNearEdge &&
     a.nearestEdge.side === b.nearestEdge.side &&
+    Boolean(a.nearestEdge.farSide) === Boolean(b.nearestEdge.farSide) &&
     sameTile(a.nearestEdge, b.nearestEdge)
   );
 }
@@ -323,6 +337,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
   const [seed, setSeed] = useState(() => sharedState?.seed ?? randomSeed());
   const [simulation, setSimulation] = useState(() => createSimulation(setup, seed));
   const [frame, setFrame] = useState(0);
+  const [motion, setMotion] = useState<(TickMotion & { tick: number }) | null>(null);
   const rewindHistory = useRef<SimulationSnapshot[]>([]);
   const [rewindDepth, setRewindDepth] = useState(0);
   const [camera, setCamera] = useState<Camera | null>(null);
@@ -354,10 +369,11 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
   const [heatmap, setHeatmap] = useState<BatchResult | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(true);
   const [showBlockFlags, setShowBlockFlags] = useState(initialDisplay.showBlockFlags);
+  const [showPlayerPaths, setShowPlayerPaths] = useState(initialDisplay.showPlayerPaths);
   const [mapSettings, setMapSettings] = useState<MapSettings>(initialDisplay.map);
   useEffect(() => {
-    saveDisplaySettings({ showBlockFlags, npcOverlays, map: mapSettings });
-  }, [showBlockFlags, npcOverlays, mapSettings]);
+    saveDisplaySettings({ showBlockFlags, showPlayerPaths, npcOverlays, map: mapSettings });
+  }, [showBlockFlags, showPlayerPaths, npcOverlays, mapSettings]);
   const [batchRuns, setBatchRuns] = useState(200);
   const [batchTicks, setBatchTicks] = useState(1000);
   const [despawnResult, setDespawnResult] = useState<DespawnTestResult | null>(null);
@@ -370,16 +386,21 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
   const [brushPreview, setBrushPreview] = useState<BrushLine>(EMPTY_BRUSH_LINE);
   const [steps, setSteps] = useState<SceneStep[]>(sharedState?.steps ?? []);
   const [guideView, setGuideView] = useState<GuideView>(sharedState?.guideView ?? FIT_GUIDE_VIEW);
+  const [sceneDisplay, setSceneDisplay] = useState<SceneDisplay>(sharedState?.display ?? HIDDEN_SCENE_DISPLAY);
   const visibleTilesRef = useRef<(() => TileBounds) | null>(null);
   const [selectedNpcIndex, setSelectedNpcIndex] = useState(0);
   const [targetTile, setTargetTile] = useState<Tile | null>(sharedState?.targetTile ?? null);
   const [doorSwing, setDoorSwing] = useState<DoorSwingChoice>({ hingeAtEnd: false, swingsHigh: false });
   const [diagonalSwing, setDiagonalSwing] = useState<DiagonalSwing>('down');
   const [hoverTarget, setHoverTarget] = useState<PointerTarget | null>(null);
-  const [walkTarget, setWalkTarget] = useState<Tile | null>(null);
-  const [doorTarget, setDoorTarget] = useState<DoorTarget | null>(null);
-  const [picking, setPicking] = useState<PickMode | null>(null);
+  const [pendingOrder, setPendingOrder] = useState<PendingSequencerOrder | null>(null);
+  const [sequencerNotice, setSequencerNotice] = useState<string | null>(null);
   const [isPickingTarget, setIsPickingTarget] = useState(false);
+  const [isPickingViewRegion, setIsPickingViewRegion] = useState(false);
+  const [isPickingImportArea, setIsPickingImportArea] = useState(false);
+  const [importLowWalls, setImportLowWalls] = useState(false);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+  const [viewRegionTarget, setViewRegionTarget] = useState<ViewTarget>('scene');
   const [openPanels, setOpenPanels] = useState<ReadonlySet<PanelId>>(new Set());
   const [labelText, setLabelText] = useState('');
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -420,9 +441,17 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
 
   useEffect(() => () => despawnAbort.current?.abort(), []);
 
-  const encodedShare = useMemo(() => encodeSharedState({ setup, seed, targetTile, steps, guideView }), [setup, seed, targetTile, steps, guideView]);
+  const display = useMemo<SceneDisplay>(
+    () => ({ showBlockFlags, showPlayerPaths, npcOverlays, showMap: mapSettings.enabled }),
+    [showBlockFlags, showPlayerPaths, npcOverlays, mapSettings.enabled],
+  );
+  const encodedShare = useMemo(
+    () => encodeSharedState({ setup, seed, targetTile, steps, guideView, display }),
+    [setup, seed, targetTile, steps, guideView, display],
+  );
   const [currentScene, setCurrentScene] = useState<SimulatorSceneSummary | null>(null);
   const [sceneLoadFailed, setSceneLoadFailed] = useState(false);
+  const [openedSceneCount, setOpenedSceneCount] = useState(0);
 
   useEffect(() => {
     if (!readOnly) saveScene(encodedShare);
@@ -456,6 +485,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     if (rewindHistory.current.length > MAX_REWIND_TICKS) rewindHistory.current.shift();
     setRewindDepth(rewindHistory.current.length);
     const tickEvents = advanceTick(simulation);
+    setMotion({ tick: simulation.tick, startedAt: performance.now(), durationMs: SERVER_TICK_MS / speed });
     const logged = tickEvents
       .filter((event) => event.type !== 'npc-moved')
       .map((event, index) => ({ key: simulation.tick * 100 + index, text: `[${simulation.tick}] ${describeEvent(event)}` }));
@@ -463,7 +493,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
       setEvents((previous) => [...logged.reverse(), ...previous].slice(0, MAX_LOGGED_EVENTS));
     }
     setFrame((previous) => previous + 1);
-  }, [simulation]);
+  }, [simulation, speed]);
 
   function stepBack() {
     const snapshot = rewindHistory.current.pop();
@@ -482,7 +512,15 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     return () => clearInterval(intervalId);
   }, [isPlaying, speed, stepSimulation]);
 
+  useEffect(() => {
+    if (sequencerNotice === null) return;
+    const timeoutId = setTimeout(() => setSequencerNotice(null), SEQUENCER_NOTICE_MS);
+    return () => clearTimeout(timeoutId);
+  }, [sequencerNotice]);
+
   function togglePanel(id: PanelId) {
+    if (id === 'sequence') setPendingOrder(null);
+    if (id === 'steps') cancelAreaPick();
     setOpenPanels((previous) => {
       const next = new Set(previous);
       if (next.has(id)) next.delete(id);
@@ -493,6 +531,8 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
 
   const positions = positionsOfSimulation(simulation);
   const wallIsLow = tool === 'low-wall';
+  const isSequencing = openPanels.has('sequence');
+  const previewTool = isSequencing ? null : tool;
 
   function selectItems(items: Selectable[]) {
     setSelection(items);
@@ -520,10 +560,69 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     selectItems([item]);
   }
 
+  function cancelAreaPick(): boolean {
+    if (!isPickingViewRegion && !isPickingImportArea) return false;
+    dragRef.current = null;
+    setMarquee(null);
+    setIsPickingViewRegion(false);
+    setIsPickingImportArea(false);
+    return true;
+  }
+
+  function togglePickImportArea() {
+    if (isPickingImportArea) {
+      cancelAreaPick();
+      return;
+    }
+    cancelAreaPick();
+    setImportMessage(null);
+    setIsPickingImportArea(true);
+  }
+
+  async function importMapArea(bounds: TileBounds) {
+    setImportMessage('Reading the map…');
+    try {
+      const structures = detectMapStructures(await loadMapPixelGrid(bounds, mapSettings.anchor));
+      const found = describeStructureCounts(countStructures(structures));
+      const { setup: current, seed: currentSeed, rebuild: rebuildNow } = latestScene.current;
+      const next = withMapStructures(current, structures, { lowWalls: importLowWalls });
+      if (next === current) {
+        setImportMessage(`Found ${found}, but nothing new to add.`);
+        return;
+      }
+      rebuildNow(next, currentSeed);
+      setImportMessage(`Added ${describeStructureCounts(addedStructureCounts(current, next))}.`);
+    } catch (error) {
+      setImportMessage(error instanceof Error ? error.message : 'The map could not be read.');
+    }
+  }
+
+  function togglePickViewRegion(target: ViewTarget) {
+    if (isPickingViewRegion && viewRegionTarget === target) {
+      cancelAreaPick();
+      return;
+    }
+    setViewRegionTarget(target);
+    setIsPickingViewRegion(true);
+  }
+
+  function applyViewRegion(view: GuideView) {
+    if (viewRegionTarget === 'scene') {
+      setGuideView(view);
+      return;
+    }
+    setSteps((current) => current.map((step, index) => (index === viewRegionTarget ? { ...step, view } : step)));
+  }
+
+  function startAreaDrag(kind: 'view-region' | 'import-area', tile: Tile) {
+    dragRef.current = { kind, from: tile };
+    setMarquee({ from: tile, to: tile });
+  }
+
   function continueDrag(target: PointerTarget): boolean {
     const drag = dragRef.current;
     if (!drag) return false;
-    if (drag.kind === 'marquee') {
+    if (drag.kind !== 'move') {
       setMarquee({ from: drag.from, to: target.tile });
       return true;
     }
@@ -538,6 +637,18 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
   function finishDrag() {
     const drag = dragRef.current;
     dragRef.current = null;
+    if (drag?.kind === 'import-area') {
+      if (marquee) void importMapArea(boundsOfTileRect(marquee));
+      setMarquee(null);
+      setIsPickingImportArea(false);
+      return;
+    }
+    if (drag?.kind === 'view-region') {
+      if (marquee) applyViewRegion({ mode: 'static', bounds: boundsOfTileRect(marquee) });
+      setMarquee(null);
+      setIsPickingViewRegion(false);
+      return;
+    }
     if (drag?.kind !== 'marquee' || !marquee) {
       setMarquee(null);
       return;
@@ -575,6 +686,14 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     rebuild(nextSetup, seed);
   }
 
+  /** Players are drawn over NPCs, so a label goes to the player on a tile before the NPC. */
+  function labelOwnerAt(tile: Tile): LabelOwner | null {
+    const playerIndex = playerIndexAt(tile);
+    if (playerIndex !== null) return { kind: 'player', index: playerIndex };
+    const npcIndex = npcIndexAt(tile);
+    return npcIndex !== null ? { kind: 'npc', index: npcIndex } : null;
+  }
+
   function playerIndexAt(tile: Tile): number | null {
     const index = positions.playerTiles.findIndex((candidate) => sameTile(candidate, tile));
     return index === -1 ? null : index;
@@ -592,6 +711,25 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     if (switchTool && player) chooseTool(playerToolForKind(player.kind ?? 'regular', Boolean(player.attack)));
   }
 
+  function isDoorOpenNow(door: DoorTarget): boolean {
+    const isOpen = door.kind === 'edge' ? isDoorOpen(simulation.grid, door.door) : isDiagonalDoorOpen(simulation.grid, door.tile);
+    return isOpen ?? isDoorTargetOpen(setup, door);
+  }
+
+  function completePendingOrder({ actor, order }: PendingSequencerOrder, target: PointerTarget) {
+    const door = findDoorTargetAt(setup, target);
+    const picked = { tile: target.tile, npcIndex: npcIndexAt(target.tile), door: door && { target: door, isOpen: isDoorOpenNow(door) } };
+    const action = actionForPick(order, simulation.tick + 1, picked);
+    if (!action) {
+      setSequencerNotice(wrongPickMessage(order));
+      return;
+    }
+    setPendingOrder(null);
+    const queued = withQueuedAction(setup, actor, action);
+    if ('error' in queued) setSequencerNotice(queued.error);
+    else rebuildKeepingTick(queued.setup);
+  }
+
   function handlePointerTarget(target: PointerTarget, isDragContinuation: boolean, modifiers: PointerModifiers) {
     const { tile } = target;
     if (isPickingTarget) {
@@ -601,21 +739,16 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
       }
       return;
     }
-    if (picking === 'walk') {
-      if (!isDragContinuation) {
-        setWalkTarget(tile);
-        setPicking(null);
-      }
+    if (isPickingViewRegion || isPickingImportArea) {
+      if (isDragContinuation) continueDrag(target);
+      else startAreaDrag(isPickingImportArea ? 'import-area' : 'view-region', tile);
       return;
     }
-    if (picking === 'door') {
-      const clicked = isDragContinuation ? null : findDoorTargetAt(setup, target);
-      if (clicked) {
-        setDoorTarget(clicked);
-        setPicking(null);
-      }
+    if (pendingOrder) {
+      if (!isDragContinuation) completePendingOrder(pendingOrder, target);
       return;
     }
+    if (isSequencing) return;
     if (isDragContinuation && continueDrag(target)) return;
     if (isDragContinuation && (modifiers.ctrl || !paintsOnDrag(tool))) return;
 
@@ -683,8 +816,8 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
       }
       case 'label': {
         if (isDragContinuation) return;
-        const npcHere = modifiers.shift ? null : npcIndexAt(tile);
-        const labelled = npcHere === null ? withTileLabel(setup, tile, labelText) : withNpcLabel(setup, npcHere, labelText);
+        const owner = modifiers.shift ? null : labelOwnerAt(tile);
+        const labelled = owner === null ? withTileLabelToggled(setup, tile, labelText) : withActorLabel(setup, owner, labelText);
         if (labelled !== setup) rebuild(labelled, seed);
         return;
       }
@@ -782,29 +915,32 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     const hit = selectableAt(setup, positions, target);
     const removable = hit ? (includesSelectable(selection, hit) ? selection : [hit]) : selection;
     const npcHere = npcIndexAt(target.tile);
+    const labelOwner = labelOwnerAt(target.tile);
+    const ownerLabel = labelOwner ? creatureOf(setup, labelOwner) : undefined;
     const label: EditableLabel | null =
-      npcHere !== null
-        ? setup.npcs[npcHere].label
-          ? { text: setup.npcs[npcHere].label ?? '', color: setup.npcs[npcHere].labelColor ?? null }
+      labelOwner !== null
+        ? ownerLabel?.label
+          ? { text: ownerLabel.label, color: ownerLabel.labelColor ?? null }
           : null
         : (() => {
             const entry = tileLabelEntryAt(setup, target.tile);
             return entry ? { text: entry.text, color: entry.color ?? null } : null;
           })();
     const doorTarget = findDoorTargetAt(setup, target);
+    const sequencerItems = openPanels.has('sequence') && hit && (hit.kind === 'player' || hit.kind === 'npc') ? sequencerMenuItems({ kind: hit.kind, index: hit.index }, setup) : [];
     const actions = contextMenuActions({
       hasLabel: label !== null,
       canWalk: selection.some((item) => item.kind === 'npc' || item.kind === 'player'),
       hasRemovable: removable.length > 0,
       doorIsOpen: doorTarget ? isDoorTargetOpen(setup, doorTarget) : null,
     });
-    return { actions, label, removable, npcHere, doorTarget };
+    return { actions, sequencerItems, label, removable, npcHere, labelOwner, doorTarget };
   })();
 
   function runContextMenuAction(action: PlainContextMenuAction) {
     if (!contextMenu || !contextMenuView) return;
     const { target } = contextMenu;
-    const { removable, npcHere, doorTarget } = contextMenuView;
+    const { removable, labelOwner, doorTarget } = contextMenuView;
     setContextMenu(null);
     switch (action) {
       case 'walk-here':
@@ -815,20 +951,32 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
         setSelection((previous) => previous.filter((item) => !includesSelectable(removable, item)));
         break;
       case 'remove-label':
-        rebuild(npcHere !== null ? withNpcLabel(setup, npcHere, '') : withoutTileLabel(setup, target.tile), seed);
+        rebuild(labelOwner !== null ? withActorLabel(setup, labelOwner, '') : withoutTileLabel(setup, target.tile), seed);
         break;
       case 'open-door':
       case 'close-door':
         if (doorTarget) rebuild(withDoorTargetToggled(setup, doorTarget), seed);
         break;
+      case 'copy-coordinates':
+        void navigator.clipboard?.writeText(formatTile(target.tile)).catch(() => undefined);
+        break;
     }
+  }
+
+  function startSequencerOrder(order: SequencerOrder) {
+    const hit = contextMenu ? selectableAt(setup, positions, contextMenu.target) : null;
+    setContextMenu(null);
+    if (!hit || (hit.kind !== 'player' && hit.kind !== 'npc')) return;
+    const actor: SequencerActor = { kind: hit.kind, index: hit.index };
+    setSequencerNotice(null);
+    setPendingOrder({ actor, order });
   }
 
   function applyContextMenuLabel(text: string, color: string | null) {
     if (!contextMenu || !contextMenuView) return;
-    const { npcHere } = contextMenuView;
+    const { labelOwner } = contextMenuView;
     setContextMenu(null);
-    const labelled = npcHere !== null ? withNpcLabel(setup, npcHere, text, color) : withTileLabel(setup, contextMenu.target.tile, text, color);
+    const labelled = labelOwner !== null ? withActorLabel(setup, labelOwner, text, color) : withTileLabel(setup, contextMenu.target.tile, text, color);
     if (labelled !== setup) rebuild(labelled, seed);
   }
 
@@ -845,8 +993,8 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
   function changeOverlays(patch: Partial<NpcOverlayVisibility>) {
     setNpcOverlays((previous) => {
       const next = [...previous];
-      while (next.length < setup.npcs.length) next.push(ALL_OVERLAYS_VISIBLE);
-      next[activeNpcIndex] = { ...(next[activeNpcIndex] ?? ALL_OVERLAYS_VISIBLE), ...patch };
+      while (next.length < setup.npcs.length) next.push(DEFAULT_NPC_OVERLAYS);
+      next[activeNpcIndex] = { ...(next[activeNpcIndex] ?? DEFAULT_NPC_OVERLAYS), ...patch };
       return next;
     });
   }
@@ -878,9 +1026,15 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     setFrame((previous) => previous + 1);
   }
 
-  function seekToTick(tick: number) {
-    setIsPlaying(false);
-    const fresh = createSimulation(setup, seed);
+  function togglePlayerTrueTile(shown: boolean) {
+    if (!selectedPlayer) return;
+    const nextSetup = withPlayerTrueTile(setup, selectedPlayer.id, shown);
+    if (nextSetup === setup) return;
+    setSetup(nextSetup);
+  }
+
+  function replayToTick(nextSetup: SimulationSetup, nextSeed: number, tick: number) {
+    const fresh = createSimulation(nextSetup, nextSeed);
     rewindHistory.current = [];
     while (fresh.tick < tick) {
       if (fresh.tick >= tick - MAX_REWIND_TICKS) rewindHistory.current.push(snapshotSimulation(fresh));
@@ -890,6 +1044,27 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     setRewindDepth(rewindHistory.current.length);
     setEvents([]);
     setFrame((previous) => previous + 1);
+  }
+
+  function seekToTick(tick: number) {
+    setIsPlaying(false);
+    replayToTick(setup, seed, tick);
+  }
+
+  function rebuildKeepingTick(nextSetup: SimulationSetup) {
+    const { tick } = simulation;
+    rebuild(nextSetup, seed);
+    replayToTick(nextSetup, seed, tick);
+  }
+
+  function stepToNextGuideStep() {
+    const tick = nextStepTick(steps, simulation.tick);
+    if (tick !== null) seekToTick(tick);
+  }
+
+  function stepToPreviousGuideStep() {
+    const tick = previousStepTick(steps, simulation.tick);
+    if (tick !== null) seekToTick(tick);
   }
 
   function resetRun() {
@@ -906,9 +1081,20 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     chooseTool(variantByGroup[group.id]);
   }
 
-  const keyActions = useRef({ undo, redo, togglePanel, chooseTool, selectGroup, deleteSelection, rotate, resetRun, stepOnce, stepBack, tool });
+  function cancelPendingOrder(): boolean {
+    if (!pendingOrder) return false;
+    setPendingOrder(null);
+    return true;
+  }
+
+  const keyActions = useRef({ cancelAreaPick, cancelPendingOrder, undo, redo, togglePanel, chooseTool, selectGroup, deleteSelection, rotate, resetRun, stepOnce, stepBack, stepToNextGuideStep, stepToPreviousGuideStep, tool, isSequencing });
+  const latestScene = useRef({ setup, seed, rebuild });
   useEffect(() => {
-    keyActions.current = { undo, redo, togglePanel, chooseTool, selectGroup, deleteSelection, rotate, resetRun, stepOnce, stepBack, tool };
+    latestScene.current = { setup, seed, rebuild };
+  });
+
+  useEffect(() => {
+    keyActions.current = { cancelAreaPick, cancelPendingOrder, undo, redo, togglePanel, chooseTool, selectGroup, deleteSelection, rotate, resetRun, stepOnce, stepBack, stepToNextGuideStep, stepToPreviousGuideStep, tool, isSequencing };
   });
 
   useEffect(() => {
@@ -920,7 +1106,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
       const digitGroup = event.code.startsWith('Digit') ? groupForDigit(event.code.slice('Digit'.length)) : undefined;
       if (hasModifier && !event.shiftKey && !event.altKey && digitGroup) {
         event.preventDefault();
-        actions.selectGroup(digitGroup);
+        if (!actions.isSequencing) actions.selectGroup(digitGroup);
         return;
       }
       if (hasModifier && !event.altKey && (event.code === 'KeyZ' || event.code === 'KeyY')) {
@@ -934,14 +1120,20 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
         if (!event.repeat) actions.resetRun();
         return;
       }
+      if (hasModifier && !event.altKey && (event.code === 'ArrowRight' || event.code === 'ArrowLeft')) {
+        event.preventDefault();
+        if (event.code === 'ArrowRight') actions.stepToNextGuideStep();
+        else actions.stepToPreviousGuideStep();
+        return;
+      }
       if (hasModifier || event.altKey) return;
       switch (event.code) {
         case 'Tab':
           event.preventDefault();
-          actions.chooseTool(cycleVariant(actions.tool, event.shiftKey ? -1 : 1));
+          if (!actions.isSequencing) actions.chooseTool(cycleVariant(actions.tool, event.shiftKey ? -1 : 1));
           break;
         case 'KeyR':
-          actions.rotate();
+          if (!actions.isSequencing) actions.rotate();
           break;
         case 'Space':
           event.preventDefault();
@@ -958,9 +1150,10 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
         case 'Delete':
         case 'Backspace':
           event.preventDefault();
-          actions.deleteSelection();
+          if (!actions.isSequencing) actions.deleteSelection();
           break;
         case 'Escape':
+          if (actions.cancelAreaPick() || actions.cancelPendingOrder()) break;
           setOpenPanels((previous) => new Set([...previous].filter((id) => id !== 'shortcuts')));
           setSelection([]);
           break;
@@ -982,12 +1175,13 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     setTargetTile(state.targetTile);
     setSteps(state.steps ?? []);
     setGuideView(state.guideView ?? FIT_GUIDE_VIEW);
-    setWalkTarget(null);
-    setDoorTarget(null);
+    setSceneDisplay(state.display ?? HIDDEN_SCENE_DISPLAY);
+    setPendingOrder(null);
     setSelectedNpcIndex(0);
     setCamera(null);
     rebuild(state.setup, state.seed, []);
     setCurrentScene(detail.isOwner ? detail : null);
+    setOpenedSceneCount((count) => count + 1);
   }
 
   function startNewScene() {
@@ -996,8 +1190,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
     setSteps([]);
     setGuideView(FIT_GUIDE_VIEW);
     setTargetTile(null);
-    setWalkTarget(null);
-    setDoorTarget(null);
+    setPendingOrder(null);
     setSelectedNpcIndex(0);
     setCamera(null);
     rebuild(INITIAL_SETUP, randomSeed(), []);
@@ -1047,11 +1240,9 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
       <SequencePanel
         setup={setup}
         currentTick={simulation.tick}
-        walkTarget={walkTarget}
-        doorTarget={doorTarget}
-        picking={picking}
-        onPick={setPicking}
-        onSetupChange={(next) => rebuild(next, seed)}
+        onSetupChange={rebuildKeepingTick}
+        onSeekToTick={seekToTick}
+        onAddStep={openPanels.has('steps') ? (tick, text) => setSteps((current) => withStepAt(current, tick, text)) : undefined}
       />
     ),
     steps: (
@@ -1064,12 +1255,21 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
         playerCount={setup.players.length}
         selectedPlayerIndex={selectedPlayerId}
         visibleTilesRef={visibleTilesRef}
+        isPickingRegion={isPickingViewRegion}
+        pickedRegionTarget={viewRegionTarget}
+        onTogglePickRegion={togglePickViewRegion}
       />
     ),
     view: (
       <>
         <Checkbox label="Block flags" checked={showBlockFlags} onChange={setShowBlockFlags} />
-        <Checkbox label="Game map" checked={mapSettings.enabled} onChange={(enabled) => setMapSettings({ ...mapSettings, enabled })} />
+        <Checkbox label="Player paths" checked={showPlayerPaths} onChange={setShowPlayerPaths} />
+        <Checkbox
+          label="Game map"
+          checked={mapSettings.enabled}
+          onChange={(enabled) => setMapSettings({ ...mapSettings, enabled })}
+          help="Whether the map shows is saved with the scene and its share link, and read-only views show it unless it is switched off here. The scene's tile (0, 0) sits on a game tile you choose below, so a scene is moved onto the map by changing it. The map images come from Explv's map tiles and the chosen game tile is kept in this browser only."
+        />
         {mapSettings.enabled && (
           <>
             <NumberField
@@ -1091,18 +1291,36 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
               max={MAX_PLANE}
               onChange={(plane) => setMapSettings({ ...mapSettings, anchor: { ...mapSettings.anchor, plane } })}
             />
-            <Hint>
-              The scene&apos;s tile (0, 0) sits on this game tile, so a scene is moved onto the map by changing these. The map
-              images come from Explv&apos;s map tiles and are kept in this browser only, not in share links.
-            </Hint>
+            {canHideMapIcons(mapSettings.anchor.plane) && (
+              <Checkbox
+                label="Map icons"
+                checked={mapSettings.icons}
+                onChange={(icons) => setMapSettings({ ...mapSettings, icons })}
+                help="The bank, stall and water icons the game's map draws. Switching them off shows the walls and doors they cover. Only the ground floor around Ardougne has tiles without icons; everywhere else the icons stay. Kept in this browser only."
+              />
+            )}
+            {canHideMapIcons(mapSettings.anchor.plane) && (
+              <>
+                <Checkbox
+                  label="Import walls as low barriers"
+                  checked={importLowWalls}
+                  onChange={setImportLowWalls}
+                  help="The map draws fences and low walls the same as full walls, so imported walls are full unless this is on. Low barriers block movement and melee but not spells."
+                />
+                <button type="button" style={buttonStyle(isPickingImportArea)} onClick={togglePickImportArea}>
+                  {isPickingImportArea ? 'Drag over the tiles… (Esc cancels)' : 'Import walls from map'}
+                </button>
+                {importMessage && <Hint>{importMessage}</Hint>}
+              </>
+            )}
           </>
         )}
-        <Checkbox label="Pause attacks" checked={simulation.attacksPaused} onChange={toggleAttacksPaused} />
-        <Hint>
-          A splasher attacks from up to 10 tiles with line of sight, shown as a solid red line when it can attack and a dotted grey
-          one when it can&apos;t. A dotted line in an NPC&apos;s colour joins it to the player it always targets. The range and
-          destination overlays are switched per NPC in the NPC tool&apos;s settings.
-        </Hint>
+        <Checkbox
+          label="Pause attacks"
+          checked={simulation.attacksPaused}
+          onChange={toggleAttacksPaused}
+          help="A splasher attacks from up to 10 tiles with line of sight, shown as a solid red line when it can attack and a dotted grey one when it can't. A dotted line in an NPC's colour joins it to the player it always targets. The range and destination overlays are switched per NPC in the NPC tool's settings."
+        />
       </>
     ),
     live: (
@@ -1145,6 +1363,11 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
               Clear target
             </button>
           )}
+          <HelpTip>
+            {targetTile
+              ? `Target tile (${targetTile.x}, ${targetTile.y}) is set; run again to measure how long the NPC takes to reach it.`
+              : 'Pick a target tile to measure how long the NPC takes to reach it.'}
+          </HelpTip>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
           <label style={{ color: colors.textMuted, fontSize: '0.85rem' }}>
@@ -1173,11 +1396,6 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
             Run
           </button>
         </div>
-        <Hint>
-          {targetTile
-            ? `Target tile (${targetTile.x}, ${targetTile.y}) is set; run again to measure how long the NPC takes to reach it.`
-            : 'Pick a target tile to measure how long the NPC takes to reach it.'}
-        </Hint>
         {heatmap && <HeatmapStats heatmap={heatmap} targetTile={targetTile} showHeatmap={showHeatmap} onShowHeatmapChange={setShowHeatmap} />}
       </>
     ),
@@ -1188,6 +1406,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
             Runs{' '}
             <input type="number" min={1} style={smallInputStyle} value={despawnRuns} onChange={(event) => setDespawnRuns(Number(event.target.value) || 1)} />
           </label>
+          <HelpTip>Replays this scene from tick 0 for the selected NPC, each run with its own random seed, and records when it first despawns.</HelpTip>
           <label style={{ color: despawnUntilDespawn ? colors.textFaint : colors.textMuted, fontSize: '0.85rem' }}>
             Give up after (ticks){' '}
             <input
@@ -1209,14 +1428,18 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
             </button>
           )}
         </div>
-        <Checkbox label="Run each until it despawns" checked={despawnUntilDespawn} onChange={setDespawnUntilDespawn} />
-        <Checkbox label="New random seeds on every Run" checked={despawnFreshSeeds} onChange={setDespawnFreshSeeds} />
-        <Hint>
-          Replays this scene from tick 0 for the selected NPC, each run with its own random seed, and records when it first
-          despawns. {despawnFreshSeeds ? 'Press Run again for a fresh sample.' : 'Seeds follow the scene seed, so Run repeats the same result.'}
-          {despawnUntilDespawn &&
-            ` There is no tick limit, but a run still stops at ${RUN_UNTIL_DESPAWN_CEILING_TICKS.toLocaleString()} ticks (${formatDuration(RUN_UNTIL_DESPAWN_CEILING_TICKS)}) so a scene that never despawns cannot run forever.`}
-        </Hint>
+        <Checkbox
+          label="Run each until it despawns"
+          checked={despawnUntilDespawn}
+          onChange={setDespawnUntilDespawn}
+          help={`There is no tick limit, but a run still stops at ${RUN_UNTIL_DESPAWN_CEILING_TICKS.toLocaleString()} ticks (${formatDuration(RUN_UNTIL_DESPAWN_CEILING_TICKS)}) so a scene that never despawns cannot run forever.`}
+        />
+        <Checkbox
+          label="New random seeds on every Run"
+          checked={despawnFreshSeeds}
+          onChange={setDespawnFreshSeeds}
+          help={despawnFreshSeeds ? 'Press Run again for a fresh sample.' : 'Seeds follow the scene seed, so Run repeats the same result.'}
+        />
         {despawnProgress && (
           <StatRow label="Running…" value={`${despawnProgress.completedRuns.toLocaleString()} of ${despawnProgress.runs.toLocaleString()} runs`} />
         )}
@@ -1253,22 +1476,38 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
       isPlaying={isPlaying}
       tick={simulation.tick}
       canStepBack={rewindDepth > 0}
+      canStepToPreviousGuideStep={previousStepTick(steps, simulation.tick) !== null}
+      canStepToNextGuideStep={nextStepTick(steps, simulation.tick) !== null}
       speed={speed}
+      roomy={readOnly}
       onTogglePlaying={() => setIsPlaying((previous) => !previous)}
       onStep={stepOnce}
       onStepBack={stepBack}
+      onPreviousGuideStep={stepToPreviousGuideStep}
+      onNextGuideStep={stepToNextGuideStep}
       onReset={resetRun}
       onSpeedChange={setSpeed}
     />
   );
 
+  const readOnlyGuideView = guideViewAtStep(steps, activeStepIndex(steps, simulation.tick), guideView);
+  const [seenGuideView, setSeenGuideView] = useState(readOnlyGuideView);
+  if (seenGuideView !== readOnlyGuideView) {
+    setSeenGuideView(readOnlyGuideView);
+    if (readOnly) setCamera(null);
+  }
+
   if (readOnly) {
     return (
       <div style={{ position: 'fixed', top: navBottom, left: 0, right: 0, bottom: 0, overflow: 'hidden', background: colors.bg, color: colors.text }}>
         <SimulatorCanvas
+          key={openedSceneCount}
+          motion={motion?.tick === simulation.tick ? motion : null}
           top={viewTop}
           frame={frame}
-          focusBounds={guideViewBounds(guideView, focusTileBounds(setup), simulation.players)}
+          focusBounds={guideViewBounds(readOnlyGuideView, focusTileBounds(setup), simulation.players)}
+          insets={GUIDE_VIEW_INSETS}
+          transitionKey={readOnlyGuideView}
           freezeCameraOnClick={false}
           camera={camera}
           onCameraChange={setCamera}
@@ -1283,8 +1522,10 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
             setup,
             heatmap: null,
             showHeatmap: false,
-            showBlockFlags: false,
-            npcOverlays: [],
+            showBlockFlags: sceneDisplay.showBlockFlags,
+            showPlayerPaths: sceneDisplay.showPlayerPaths,
+            showPlayerClicks: true,
+            npcOverlays: sceneDisplay.npcOverlays,
             selection: [],
             marquee: null,
             selectedPlayerId: null,
@@ -1300,11 +1541,11 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
             hoverTile: hoverTarget?.tile ?? null,
             selectedNpcIndex: activeNpcIndex,
             targetTile,
-            map: null,
+            map: sceneDisplay.showMap ? { anchor: initialDisplay.map.anchor, icons: mapSettings.icons } : null,
           }}
         />
         {sceneLoadFailed && (
-          <div style={{ position: 'absolute', top: 12, left: 12 }}>
+          <div style={{ position: 'absolute', top: 12, left: GUIDE_SIDEBAR_WIDTH + 12 }}>
             <Hint>This scene could not be opened; the link may be wrong, private or deleted.</Hint>
           </div>
         )}
@@ -1315,12 +1556,21 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
             </button>
           </div>
         )}
-        {steps.length > 0 && (
-          <div style={{ position: 'absolute', left: 12, bottom: 12 }}>
-            <StepPicker steps={steps} activeIndex={activeStepIndex(steps, simulation.tick)} onSelectStep={(step) => seekToTick(step.tick)} />
+        <div style={guideControlsColumnStyle}>
+          {steps.length > 0 && (
+            <div style={guideStepsPanelStyle}>
+              <StepPicker steps={steps} activeIndex={activeStepIndex(steps, simulation.tick)} onSelectStep={(step) => seekToTick(step.tick)} />
+            </div>
+          )}
+          <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {sceneDisplay.showMap && canHideMapIcons(initialDisplay.map.anchor.plane) && (
+              <div style={guideMapPanelStyle}>
+                <Checkbox label="Map icons" checked={mapSettings.icons} onChange={(icons) => setMapSettings({ ...mapSettings, icons })} />
+              </div>
+            )}
+            {timeControls}
           </div>
-        )}
-        <div style={{ position: 'absolute', right: 12, bottom: 12, pointerEvents: 'none' }}>{timeControls}</div>
+        </div>
       </div>
     );
   }
@@ -1345,6 +1595,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
       }}
     >
       <SimulatorCanvas
+        motion={motion?.tick === simulation.tick ? motion : null}
         top={viewTop}
         frame={frame}
         focusBounds={focusTileBounds(setup)}
@@ -1355,7 +1606,8 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
         onPointerTarget={handlePointerTarget}
         onPointerRelease={finishDrag}
         onHoverTarget={(target) => setHoverTarget((previous) => (sameHoverTarget(previous, target) ? previous : target))}
-        isBrushTool={isBrushSceneTool(tool)}
+        isBrushTool={isBrushSceneTool(tool) && !isSequencing && !isPickingViewRegion && !isPickingImportArea}
+        pickCursor={pendingOrder ? PICK_CURSORS[pickKindOf(pendingOrder.order)] : isSequencing ? 'default' : undefined}
         onBrushPreview={setBrushPreview}
         onBrushCommit={commitBrush}
         onContextMenuRequest={openContextMenu}
@@ -1365,28 +1617,56 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
           heatmap,
           showHeatmap,
           showBlockFlags,
+          showPlayerPaths,
           npcOverlays,
           selection,
-          marquee,
+          marquee: isSequencing && !isPickingViewRegion && !isPickingImportArea ? null : marquee,
           selectedPlayerId,
-          brushPreview,
+          brushPreview: isSequencing ? EMPTY_BRUSH_LINE : brushPreview,
           brushPreviewKind: tool === 'door' ? 'door' : 'wall',
           brushPreviewLow: wallIsLow,
           doorSwing,
           diagonalSwing,
-          hoverEdge: isBrushSceneTool(tool) && hoverTarget?.isNearEdge ? hoverTarget.nearestEdge : null,
+          hoverEdge: previewTool && isBrushSceneTool(previewTool) && hoverTarget?.isNearEdge ? hoverTarget.nearestEdge : null,
           hoverDiagonal:
-            isBrushSceneTool(tool) && hoverTarget && !hoverTarget.isNearEdge
+            previewTool && isBrushSceneTool(previewTool) && hoverTarget && !hoverTarget.isNearEdge
               ? { ...hoverTarget.tile, orientation: hoverTarget.nearestDiagonal }
               : null,
-          pillarHoverPreview: tool === 'pillar' && hoverTarget ? { ...hoverTarget.tile, corner: hoverTarget.nearestCorner } : null,
-          obstacleHoverTile: tool === 'obstacle' && hoverTarget ? hoverTarget.tile : null,
+          pillarHoverPreview: previewTool === 'pillar' && hoverTarget ? { ...hoverTarget.tile, corner: hoverTarget.nearestCorner } : null,
+          obstacleHoverTile: previewTool === 'obstacle' && hoverTarget ? hoverTarget.tile : null,
           hoverTile: hoverTarget?.tile ?? null,
           selectedNpcIndex: activeNpcIndex,
           targetTile,
-          map: mapSettings.enabled ? { anchor: mapSettings.anchor } : null,
+          map: mapSettings.enabled ? { anchor: mapSettings.anchor, icons: mapSettings.icons } : null,
         }}
       />
+
+      {(pendingOrder || sequencerNotice) && (
+        <div style={{ position: 'absolute', bottom: 124, left: 12, right: 300, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
+          <div
+            role="status"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 2,
+              padding: '0.45rem 0.9rem',
+              background: colors.panel,
+              border: `1px solid ${colors.borderStrong}`,
+              borderRadius: 10,
+              fontSize: '0.88rem',
+              textAlign: 'center',
+            }}
+          >
+            {pendingOrder && (
+              <span style={{ color: colors.accentText, fontWeight: 700 }}>
+                {sequencerPrompt(pendingOrder)} · queued on tick {simulation.tick}, acts on tick {simulation.tick + 1} · Esc cancels
+              </span>
+            )}
+            {sequencerNotice && <span style={{ color: colors.dangerText }}>{sequencerNotice}</span>}
+          </div>
+        </div>
+      )}
 
       <div
         style={{
@@ -1404,7 +1684,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
         }}
       >
         <Compass top={viewTop} onTopChange={changeViewTop} onFitView={() => setCamera(null)} />
-        {hasToolSettings(tool, setup, selection) && (
+        {!isSequencing && hasToolSettings(tool, setup, selection) && (
         <ToolSettings
           tool={tool}
           setup={setup}
@@ -1414,7 +1694,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
           npcIndex={activeNpcIndex}
           onSelectNpc={setSelectedNpcIndex}
           onRemoveNpc={removeSelectedNpc}
-          overlays={npcOverlays[activeNpcIndex] ?? ALL_OVERLAYS_VISIBLE}
+          overlays={npcOverlays[activeNpcIndex] ?? DEFAULT_NPC_OVERLAYS}
           onOverlaysChange={changeOverlays}
           doorSwing={doorSwing}
           onDoorSwingChange={setDoorSwing}
@@ -1425,6 +1705,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
           onSelectPlayer={setSelectedPlayerId}
           playerSpeed={selectedPlayer ? selectedPlayer.speed : null}
           onTogglePlayerSpeed={togglePlayerSpeed}
+          onTogglePlayerTrueTile={togglePlayerTrueTile}
           pathTick={pathTick}
           onPathTickChange={setPathTick}
           walkNow={walkNow}
@@ -1488,7 +1769,7 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
       </div>
 
       <div style={{ position: 'absolute', left: '50%', bottom: 12, transform: 'translateX(-50%)', pointerEvents: 'none' }}>
-        <SceneToolBar tool={tool} variantByGroup={variantByGroup} onSelectGroup={selectGroup} onSelectTool={chooseTool} />
+        <SceneToolBar disabled={isSequencing} tool={tool} variantByGroup={variantByGroup} onSelectGroup={selectGroup} onSelectTool={chooseTool} />
       </div>
 
       <div style={{ position: 'absolute', right: 76, bottom: 12, pointerEvents: 'none' }}>
@@ -1500,6 +1781,8 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
           x={contextMenu.point.x}
           y={contextMenu.point.y}
           actions={contextMenuView.actions}
+          sequencerItems={contextMenuView.sequencerItems}
+          onSequencerOrder={startSequencerOrder}
           label={contextMenuView.label}
           onAction={runContextMenuAction}
           onApplyLabel={applyContextMenuLabel}

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { colors } from '../theme';
 
 const s = {
@@ -25,11 +26,11 @@ interface Props {
   label: string;
   value: string;
   hint?: string;
-
+  labelAddon?: ReactNode;
   onRegenerate?: () => Promise<void>;
 }
 
-export default function CopyableField({ label, value, hint, onRegenerate }: Props) {
+export default function CopyableField({ label, value, hint, labelAddon, onRegenerate }: Props) {
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
@@ -57,7 +58,14 @@ export default function CopyableField({ label, value, hint, onRegenerate }: Prop
 
   return (
     <div style={s.wrap}>
-      <label style={s.fieldLabel}>{label}</label>
+      {labelAddon ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <label style={s.fieldLabel}>{label}</label>
+          {labelAddon}
+        </div>
+      ) : (
+        <label style={s.fieldLabel}>{label}</label>
+      )}
       <div style={s.row}>
         <input
           style={s.input}

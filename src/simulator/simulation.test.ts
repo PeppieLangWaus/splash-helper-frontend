@@ -427,6 +427,34 @@ describe('combat', () => {
     it('prefers west over north when both steps land beside the target', () => {
       expect(chase({ x: 2, y: 1 }, { x: 1, y: 2 })).toEqual({ x: 1, y: 1 });
     });
+
+    describe('with an NPC standing on the preferred tile', () => {
+      const chaseBesideNpc = (southIsBarred: boolean) => {
+        const setup = baseSetup({
+          blockedTiles: [{ x: -1, y: 1 }],
+          walls: southIsBarred ? [{ x: 0, y: 0, side: 'north', low: true }] : [],
+          npcs: [
+            { spawn: { x: 0, y: 0 }, wanderRange: 15 },
+            { spawn: { x: -1, y: 0 }, wanderRange: 0 },
+          ],
+          players: [{ tile: { x: -1, y: 5 }, attack: { npcIndex: 0, range: 10, intervalTicks: 100 } }],
+        });
+        const state = createSimulation(setup, 1);
+        const events = advanceTick(state);
+        return { state, events };
+      };
+
+      it('steps around it the way it would around an obstacle', () => {
+        const { state } = chaseBesideNpc(false);
+        expect(state.npcs[0].tile).toEqual({ x: 0, y: 1 });
+      });
+
+      it('reports being blocked when every remaining step is occupied', () => {
+        const { state, events } = chaseBesideNpc(true);
+        expect(state.npcs[0].tile).toEqual({ x: 0, y: 0 });
+        expect(events).toContainEqual(expect.objectContaining({ type: 'npc-blocked', npcIndex: 0, wanted: { x: -1, y: 0 } }));
+      });
+    });
   });
 
   it('follows a player onto the aggression range tiles past its max range', () => {

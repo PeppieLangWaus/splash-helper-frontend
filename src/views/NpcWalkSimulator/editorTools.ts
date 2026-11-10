@@ -104,10 +104,10 @@ export function withWalls(setup: SimulationSetup, edges: WallEdge[], low = false
   const doors = setup.doors ?? [];
   const fresh = edges
     .filter((edge) => !doors.some((door) => sameEdge(door, edge)))
-    .map((edge): WallEdge => ({ x: edge.x, y: edge.y, side: edge.side, ...(low ? { low: true } : {}) }));
+    .map((edge): WallEdge => ({ x: edge.x, y: edge.y, side: edge.side, ...(low ? { low: true } : {}), ...(edge.farSide ? { farSide: true } : {}) }));
   const changesSomething = fresh.some((edge) => {
     const existing = walls.find((wall) => sameEdge(wall, edge));
-    return !existing || Boolean(existing.low) !== Boolean(edge.low);
+    return !existing || Boolean(existing.low) !== Boolean(edge.low) || Boolean(existing.farSide) !== Boolean(edge.farSide);
   });
   if (!changesSomething) return setup;
   return { ...setup, walls: [...walls.filter((wall) => !fresh.some((edge) => sameEdge(edge, wall))), ...fresh] };
@@ -141,7 +141,7 @@ export function withDoors(setup: SimulationSetup, edges: WallEdge[], swing: Door
   const doors = setup.doors ?? [];
   const fresh = edges
     .filter((edge) => !walls.some((wall) => sameEdge(wall, edge)) && !doors.some((door) => sameEdge(door, edge)))
-    .map((edge): Door => ({ x: edge.x, y: edge.y, side: edge.side, open: false, ...swingFields(swing) }));
+    .map((edge): Door => ({ x: edge.x, y: edge.y, side: edge.side, open: false, ...swingFields(swing), ...(edge.farSide ? { farSide: true } : {}) }));
   return fresh.length === 0 ? setup : { ...setup, doors: [...doors, ...fresh] };
 }
 
@@ -315,6 +315,18 @@ export function withSwampbark(setup: SimulationSetup, playerIndex: number, weari
   return { ...setup, players };
 }
 
+export function withPlayerTrueTile(setup: SimulationSetup, playerIndex: number, shown: boolean): SimulationSetup {
+  const player = setup.players[playerIndex];
+  if (!player || Boolean(player.showTrueTile) === shown) return setup;
+  const players = setup.players.map((existing, index) => {
+    if (index !== playerIndex) return existing;
+    const { showTrueTile: removed, ...rest } = existing;
+    void removed;
+    return shown ? { ...rest, showTrueTile: true } : rest;
+  });
+  return { ...setup, players };
+}
+
 export function addActionError(setup: SimulationSetup, playerIndex: number, action: PlayerAction): string | null {
   return sequenceErrorFor(setup, playerIndex, [...(setup.players[playerIndex]?.actions ?? []), action]);
 }
@@ -356,6 +368,19 @@ export function addNpcActionError(setup: SimulationSetup, npcIndex: number, acti
 export function withNpcAction(setup: SimulationSetup, npcIndex: number, action: NpcAction): SimulationSetup {
   if (addNpcActionError(setup, npcIndex, action) !== null) return setup;
   return setNpcActions(setup, npcIndex, sortByTick([...(setup.npcs[npcIndex].actions ?? []), action]));
+}
+
+export type QueuedAction = { setup: SimulationSetup } | { error: string };
+
+/** Adds an action to a player's or NPC's timeline, or says why the timeline refuses it. */
+export function withQueuedAction(setup: SimulationSetup, actor: { kind: 'player' | 'npc'; index: number }, action: PlayerAction): QueuedAction {
+  if (actor.kind === 'player') {
+    const error = addActionError(setup, actor.index, action);
+    return error === null ? { setup: withPlayerAction(setup, actor.index, action) } : { error };
+  }
+  if (action.type !== 'walk') return { error: 'NPCs can only walk.' };
+  const error = addNpcActionError(setup, actor.index, action);
+  return error === null ? { setup: withNpcAction(setup, actor.index, action) } : { error };
 }
 
 export function withoutNpcAction(setup: SimulationSetup, npcIndex: number, action: NpcAction): SimulationSetup {

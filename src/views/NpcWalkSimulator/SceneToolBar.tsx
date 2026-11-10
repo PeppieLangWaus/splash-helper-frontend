@@ -5,17 +5,18 @@ import { SCENE_TOOL_GROUPS, groupOfTool, variantOfTool } from './sceneTools';
 import type { SceneToolGroup, SceneToolId } from './sceneTools';
 
 interface Props {
+  disabled?: boolean;
   tool: SceneToolId;
   variantByGroup: Readonly<Record<SceneToolGroup['id'], SceneToolId>>;
   onSelectGroup: (group: SceneToolGroup) => void;
   onSelectTool: (tool: SceneToolId) => void;
 }
 
-export default function SceneToolBar({ tool, variantByGroup, onSelectGroup, onSelectTool }: Props) {
+export default function SceneToolBar({ disabled = false, tool, variantByGroup, onSelectGroup, onSelectTool }: Props) {
   const [hoveredGroupId, setHoveredGroupId] = useState<SceneToolGroup['id'] | null>(null);
   const activeGroup = groupOfTool(tool);
   return (
-    <div style={barStyle} role="toolbar" aria-label="Scene tools">
+    <div style={barStyle} role="toolbar" aria-label="Scene tools" title={disabled ? 'Close the Action sequence panel to edit the scene' : undefined}>
       {SCENE_TOOL_GROUPS.map((group) => {
         const isActive = group.id === activeGroup.id;
         const shownVariant = variantOfTool(isActive ? tool : variantByGroup[group.id]);
@@ -28,11 +29,12 @@ export default function SceneToolBar({ tool, variantByGroup, onSelectGroup, onSe
           >
             <button
               type="button"
+              disabled={disabled}
               aria-pressed={isActive}
               aria-label={`${group.label} (Ctrl + ${group.digit})`}
               title={`${group.label}: ${shownVariant.label}  ·  Ctrl + ${group.digit}`}
               style={{
-                ...iconButtonStyle(isActive),
+                ...iconButtonStyle(isActive, disabled),
                 width: 'auto',
                 minWidth: 78,
                 height: 46,
@@ -48,7 +50,7 @@ export default function SceneToolBar({ tool, variantByGroup, onSelectGroup, onSe
               {group.label}
               <span style={{ fontSize: '0.62rem', fontWeight: 400, opacity: 0.75 }}>Ctrl + {group.digit}</span>
             </button>
-            {hoveredGroupId === group.id && (
+            {!disabled && hoveredGroupId === group.id && (
               <div style={{ position: 'absolute', bottom: '100%', left: '50%', transform: 'translateX(-50%)', paddingBottom: 8, zIndex: 5 }}>
                 <div
                   style={{

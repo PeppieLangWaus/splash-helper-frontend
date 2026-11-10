@@ -28,22 +28,30 @@ export function snapBrushEnd(start: Vertex, end: Vertex): Vertex {
   return { x: start.x + Math.sign(dx) * length, y: start.y + Math.sign(dy) * length };
 }
 
-export function brushLine(start: Vertex, end: Vertex): BrushLine {
+export interface WorldPoint {
+  x: number;
+  y: number;
+}
+
+/** A run of walls stands in the row or column of tiles the pointer is in: below or left of the line by default. */
+export function brushLine(start: Vertex, end: Vertex, pointer?: WorldPoint): BrushLine {
   const snapped = snapBrushEnd(start, end);
   if (snapped.x === start.x && snapped.y === start.y) return EMPTY_BRUSH_LINE;
 
   if (snapped.y === start.y) {
+    const farSide = pointer !== undefined && pointer.y < -start.y * CELL_SIZE;
     const edges: WallEdge[] = [];
     for (let x = Math.min(start.x, snapped.x); x < Math.max(start.x, snapped.x); x++) {
-      edges.push({ x, y: start.y - 1, side: 'north' });
+      edges.push({ x, y: start.y - 1, side: 'north', ...(farSide ? { farSide } : {}) });
     }
     return { edges, diagonals: [] };
   }
 
   if (snapped.x === start.x) {
+    const farSide = pointer !== undefined && pointer.x > start.x * CELL_SIZE;
     const edges: WallEdge[] = [];
     for (let y = Math.min(start.y, snapped.y); y < Math.max(start.y, snapped.y); y++) {
-      edges.push({ x: start.x - 1, y, side: 'east' });
+      edges.push({ x: start.x - 1, y, side: 'east', ...(farSide ? { farSide } : {}) });
     }
     return { edges, diagonals: [] };
   }

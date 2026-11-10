@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_WALK_RULES } from '../../simulator/rules';
 import type { SimulationSetup } from '../../simulator/simulation';
+import { DEFAULT_NPC_OVERLAYS } from './drawSimulation';
+import { HIDDEN_SCENE_DISPLAY } from './displaySettings';
 import { MAX_RECOMMENDED_SHARE_LENGTH, decodeSharedState, encodeSharedState } from './shareLink';
 
 const setup: SimulationSetup = {
@@ -74,6 +76,17 @@ describe('share links', () => {
     expect(decoded!.setup.npcs).toEqual(setup.npcs);
     expect(decoded!.setup.rules).toEqual(setup.rules);
     expect(decoded!.setup.players).toEqual(setup.players);
+  });
+
+  it('round-trips which tile a wall or door stands in', () => {
+    const sided: SimulationSetup = {
+      ...setup,
+      walls: [...setup.walls!, { x: 3, y: 3, side: 'north', farSide: true }, { x: -2, y: 5, side: 'east', low: true, farSide: true }],
+      doors: [...setup.doors!, { x: 6, y: -3, side: 'east', open: false, farSide: true }],
+    };
+    const decoded = decodeSharedState(encodeSharedState({ setup: sided, seed: 1, targetTile: null }));
+    expect(sortedRowMajor(decoded!.setup.walls!)).toEqual(sortedRowMajor(sided.walls!));
+    expect(sortedRowMajor(decoded!.setup.doors!)).toEqual(sortedRowMajor(sided.doors!));
   });
 
   it('keeps the link short and URL safe', () => {
@@ -190,6 +203,11 @@ describe('decoding bad links', () => {
     expect(decoded!.setup.pillars).toEqual([]);
   });
 
+  it('rejects a malformed list of far-side edges', () => {
+    expect(decodeSharedState(encode({ ...valid, E: [[1, 2, 5]] }))).toBeNull();
+    expect(decodeSharedState(encode({ ...valid, E: 'no' }))).toBeNull();
+  });
+
   it('rejects malformed diagonal walls, doors and pillars', () => {
     expect(decodeSharedState(encode({ ...valid, d: [[0, 0, 4]] }))).toBeNull();
     expect(decodeSharedState(encode({ ...valid, d: 'x' }))).toBeNull();
@@ -269,6 +287,25 @@ describe('decoding bad links', () => {
     const decoded = decodeSharedState(encodeSharedState({ setup: sequenced, seed: 5, targetTile: null }));
     expect(decoded!.setup.npcs).toEqual(sequenced.npcs);
     expect(decoded!.setup.players).toEqual(sequenced.players);
+  });
+
+  it('round-trips which players show their true tile, blockers included, next to swampbark and actions', () => {
+    const marked: SimulationSetup = {
+      ...setup,
+      players: [
+        { ...setup.players[0], showTrueTile: true, actions: [{ tick: 2, type: 'walk', to: { x: 1, y: 1 } }] },
+        { ...setup.players[1], showTrueTile: true },
+        { ...setup.players[2], swampbark: true },
+      ],
+    };
+    expect(decodeSharedState(encodeSharedState({ setup: marked, seed: 5, targetTile: null }))!.setup.players).toEqual(marked.players);
+  });
+
+  it('adds nothing to the link while no player shows its true tile', () => {
+    const plain = encodeSharedState({ setup, seed: 5, targetTile: null });
+    const unmarked: SimulationSetup = { ...setup, players: setup.players.map((player) => ({ ...player })) };
+    expect(encodeSharedState({ setup: unmarked, seed: 5, targetTile: null })).toBe(plain);
+    expect(decodeSharedState(plain)!.setup.players.some((player) => player.showTrueTile)).toBe(false);
   });
 
   it('round-trips swampbark, with and without action sequences', () => {
@@ -415,6 +452,24 @@ describe('decoding bad links', () => {
     expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null }))!.guideView).toEqual({ mode: 'fit' });
   });
 
+  it('round-trips the view of each guide step, and keeps steps without one', () => {
+    const fixed = { mode: 'static', bounds: { minX: -8, maxX: 14, minY: -3, maxY: 20 } } as const;
+    const steps = [
+      { tick: 9, text: 'Close the door', view: { mode: 'fit' } as const },
+      { tick: 0, text: 'Aggro the knight', view: fixed },
+      { tick: 4, text: 'Walk away' },
+      { tick: 6, text: 'Follow along', view: { mode: 'follow', radius: 6, playerIndex: 1 } as const },
+    ];
+    const decoded = decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, steps, guideView: fixed }))!;
+    expect(decoded.steps).toEqual([steps[1], steps[2], steps[3], steps[0]]);
+    expect(decoded.guideView).toEqual(fixed);
+  });
+
+  it('rejects a step view that is out of range', () => {
+    const steps = [{ tick: 0, text: 'Go', view: { mode: 'follow', radius: 500, playerIndex: 0 } as const }];
+    expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, steps }))).toBeNull();
+  });
+
   it('keeps labels, steps and the guide view together', () => {
     const guideView = { mode: 'follow', radius: 5, playerIndex: 0 } as const;
     const labelled = { ...setup, tileLabels: [{ x: 1, y: 2, text: 'A' }] };
@@ -445,6 +500,12 @@ describe('decoding bad links', () => {
     expect(decoded!.setup.tileLabels).toEqual(labelled.tileLabels);
     expect(decoded!.setup.npcs.map((npc) => npc.label)).toEqual(setup.npcs.map((_, index) => (index === 1 ? 'Knight ✓' : undefined)));
     expect(decoded!.steps).toEqual([{ tick: 2, text: 'Go' }]);
+  });
+
+  it('round-trips a tile label with empty text', () => {
+    const marked: SimulationSetup = { ...setup, tileLabels: [{ x: 2, y: 3, text: '', color: '#ff0000' }, { x: -1, y: 0, text: '' }] };
+    const decoded = decodeSharedState(encodeSharedState({ setup: marked, seed: 3, targetTile: null }));
+    expect(decoded!.setup.tileLabels).toEqual(marked.tileLabels);
   });
 
   it('leaves links without labels byte-for-byte as before', () => {
@@ -478,5 +539,73 @@ describe('decoding bad links', () => {
       expect(decoded!.setup.npcs.map((npc) => npc.labelColor)).toEqual(setup.npcs.map((_, index) => (index === 1 ? '#0a0b0c' : undefined)));
       expect(decoded!.guideView).toEqual(guideView ?? { mode: 'fit' });
     }
+  });
+
+  it('round-trips NPC colours alongside a display section', () => {
+    const colored: SimulationSetup = { ...setup, npcs: setup.npcs.map((npc, index) => (index === 1 ? { ...npc, color: '#0a0b0c' } : npc)) };
+    for (const display of [undefined, { showBlockFlags: true, showPlayerPaths: false, showMap: true, npcOverlays: [] }]) {
+      const decoded = decodeSharedState(encodeSharedState({ setup: colored, seed: 3, targetTile: null, display }));
+      expect(decoded!.setup.npcs.map((npc) => npc.color)).toEqual(setup.npcs.map((_, index) => (index === 1 ? '#0a0b0c' : undefined)));
+    }
+  });
+
+  it('round-trips player labels and their colours, alongside the sections before them', () => {
+    const labelled: SimulationSetup = {
+      ...setup,
+      players: setup.players.map((player, index) => (index === 0 ? { ...player, label: 'Splash', labelColor: '#0a0b0c' } : index === 1 ? { ...player, label: 'B' } : player)),
+    };
+    for (const display of [undefined, { showBlockFlags: true, showPlayerPaths: false, showMap: true, npcOverlays: [] }]) {
+      const decoded = decodeSharedState(encodeSharedState({ setup: labelled, seed: 3, targetTile: null, display }));
+      expect(decoded!.setup.players.map((player) => [player.label, player.labelColor])).toEqual(
+        setup.players.map((_, index) => (index === 0 ? ['Splash', '#0a0b0c'] : index === 1 ? ['B', undefined] : [undefined, undefined])),
+      );
+    }
+  });
+
+  describe('display', () => {
+    const shown = { showBlockFlags: true, showPlayerPaths: false, showMap: true, npcOverlays: [{ ...DEFAULT_NPC_OVERLAYS, wanderRange: false, despawnTimer: false }, DEFAULT_NPC_OVERLAYS] };
+
+    it('round-trips the visibility toggles, dropping trailing overlays that show everything', () => {
+      const decoded = decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, display: shown }));
+      expect(decoded!.display).toEqual({ ...shown, npcOverlays: [shown.npcOverlays[0]] });
+    });
+
+    it('round-trips an NPC showing its true tile and leaves it off for NPCs the link says nothing about', () => {
+      const display = { showBlockFlags: false, showPlayerPaths: true, showMap: true, npcOverlays: [{ ...DEFAULT_NPC_OVERLAYS, trueTile: true }, DEFAULT_NPC_OVERLAYS] };
+      const decoded = decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, display }))!.display!;
+      expect(decoded.npcOverlays).toEqual([{ ...DEFAULT_NPC_OVERLAYS, trueTile: true }]);
+      expect(DEFAULT_NPC_OVERLAYS.trueTile).toBe(false);
+    });
+
+    it('keeps paths on when only they are on', () => {
+      const display = { showBlockFlags: false, showPlayerPaths: true, showMap: true, npcOverlays: [] };
+      expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, display }))!.display).toEqual(display);
+    });
+
+    it('round-trips a hidden map and shows the map for links that never said', () => {
+      const hidden = { showBlockFlags: false, showPlayerPaths: false, showMap: false, npcOverlays: [] };
+      expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, display: hidden }))!.display).toEqual(hidden);
+      expect(HIDDEN_SCENE_DISPLAY.showMap).toBe(true);
+    });
+
+    it('decodes links without a display section as hiding every toggle, and does not add one for hidden toggles', () => {
+      const plain = encodeSharedState({ setup, seed: 1, targetTile: null });
+      expect(decodeSharedState(plain)!.display).toEqual(HIDDEN_SCENE_DISPLAY);
+      expect(encodeSharedState({ setup, seed: 1, targetTile: null, display: HIDDEN_SCENE_DISPLAY })).toBe(plain);
+    });
+
+    it('keeps the display together with every other trailing section', () => {
+      const guideView = { mode: 'follow', radius: 5, playerIndex: 0 } as const;
+      const steps = [{ tick: 2, text: 'Go' }];
+      const decoded = decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, steps, guideView, display: shown }))!;
+      expect(decoded.steps).toEqual(steps);
+      expect(decoded.guideView).toEqual(guideView);
+      expect(decoded.display!.showBlockFlags).toBe(true);
+    });
+
+    it('rejects a display with more overlays than NPCs', () => {
+      const tooMany = { showBlockFlags: false, showPlayerPaths: true, showMap: true, npcOverlays: setup.npcs.map(() => ({ ...DEFAULT_NPC_OVERLAYS, path: false })).concat({ ...DEFAULT_NPC_OVERLAYS, path: false }) };
+      expect(decodeSharedState(encodeSharedState({ setup, seed: 1, targetTile: null, display: tooMany }))).toBeNull();
+    });
   });
 });

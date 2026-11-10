@@ -29,6 +29,36 @@ describe('snapBrushEnd', () => {
   });
 });
 
+describe('brushLine side', () => {
+  const line = (end: { x: number; y: number }, pointer?: { x: number; y: number }) => brushLine({ x: 1, y: 3 }, end, pointer).edges;
+
+  it('stands in the row below a horizontal line unless the pointer is above it', () => {
+    expect(line({ x: 3, y: 3 }, { x: CELL_SIZE * 2, y: -CELL_SIZE * 3 + 4 })).toEqual([
+      { x: 1, y: 2, side: 'north' },
+      { x: 2, y: 2, side: 'north' },
+    ]);
+    expect(line({ x: 3, y: 3 }, { x: CELL_SIZE * 2, y: -CELL_SIZE * 3 - 4 })).toEqual([
+      { x: 1, y: 2, side: 'north', farSide: true },
+      { x: 2, y: 2, side: 'north', farSide: true },
+    ]);
+  });
+
+  it('stands in the column left of a vertical line unless the pointer is right of it', () => {
+    expect(line({ x: 1, y: 5 }, { x: CELL_SIZE - 4, y: -CELL_SIZE * 4 })).toEqual([
+      { x: 0, y: 3, side: 'east' },
+      { x: 0, y: 4, side: 'east' },
+    ]);
+    expect(line({ x: 1, y: 5 }, { x: CELL_SIZE + 4, y: -CELL_SIZE * 4 })).toEqual([
+      { x: 0, y: 3, side: 'east', farSide: true },
+      { x: 0, y: 4, side: 'east', farSide: true },
+    ]);
+  });
+
+  it('stands in the near tile when no pointer is given', () => {
+    expect(line({ x: 2, y: 3 })).toEqual([{ x: 1, y: 2, side: 'north' }]);
+  });
+});
+
 describe('brushLine', () => {
   it('lays a horizontal run of edges along the north side of the row below the corner line', () => {
     expect(brushLine({ x: 1, y: 3 }, { x: 4, y: 4 })).toEqual({
