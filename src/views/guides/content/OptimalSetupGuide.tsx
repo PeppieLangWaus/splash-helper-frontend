@@ -208,6 +208,7 @@ export default function OptimalSetupGuide() {
         </div>
 
         <h2 style={gs.h2}>Requirements</h2>
+        <hr style={gs.hr}/>
         <ul style={gs.ul}>
           <li style={gs.li}>Ardougne Diary 2 (Medium) completed</li>
           <li style={gs.li}>Full Rogues' equipment</li>
@@ -231,6 +232,7 @@ export default function OptimalSetupGuide() {
         </div>
 
         <h2 style={gs.h2}>Step-by-step guide</h2>
+        <hr style={gs.hr}/>
         <div style={gs.stepList}>
           {steps.map((s, i) => (
             <div key={s.title} style={gs.step}>

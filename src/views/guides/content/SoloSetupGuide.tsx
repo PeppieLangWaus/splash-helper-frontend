@@ -5,7 +5,7 @@ import { CodeBlockList, type CodeBlockEntry } from '../components/CodeBlockList'
 import { gs } from '../style/guideTheme';
 import { useGuideMeta } from '../hooks/useGuideMeta';
 import { LinkPreview } from '../components/LinkPreview';
-import ExplvMap from '../components/ExplvMap';
+import GuideSimulator from '../components/GuideSimulator';
 
 interface Step {
   title: string;
@@ -18,6 +18,7 @@ interface Variant {
   requirements: ReactNode[];
   steps: Step[];
   tilePacks: CodeBlockEntry[];
+  setupSim: ReactNode;
 }
 
 const bindTilePacks = (): CodeBlockEntry[] => [
@@ -68,6 +69,10 @@ const variants: Variant[] = [
       { title: 'Step 5', body: <>Click the door to close it and run to <span style={gs.tile}>4</span></> },
     ],
     tilePacks: bindTilePacks(),
+    setupSim: <GuideSimulator
+                guideName="bind-setup"
+                height={420}
+                tilePacks={bindTilePacks().map(({ title, code }) => ({ name: title, code }))}/>
   },
   {
     id: 'dspear',
@@ -86,6 +91,10 @@ const variants: Variant[] = [
       { title: 'Step 6', body: <>Wait for the knight to walk to the two southern most tiles.</> },
     ],
     tilePacks: spearTilePacks(),
+    setupSim: <GuideSimulator
+                guideName="spear-setup"
+                height={420}
+                tilePacks={spearTilePacks().map(({ title, code }) => ({ name: title, code }))}/>
   },
   {
     id: 'noreq',
@@ -103,16 +112,12 @@ const variants: Variant[] = [
       { title: 'Step 7', body: <>Walk to <span style={gs.tile}>5</span> and wait for the knight to walk to the two southern most tiles in the room.</> },
     ],
     tilePacks: noreqTilePacks(),
+    setupSim: <GuideSimulator
+                guideName="noreq-setup"
+                height={420}
+                tilePacks={noreqTilePacks().map(({ title, code }) => ({ name: title, code }))}/>
   },
 ];
-
-const polyAreaPoints = [
-  { x: 2677, y: 3321 },
-  { x: 2667, y: 3321 },
-  { x: 2667, y: 3317 },
-  { x: 2670, y: 3314 },
-  { x: 2677, y: 3314 }
-]
 
 const tabStyles = {
   list: { ...gs.row, marginBottom: '1.25rem' },
@@ -165,27 +170,6 @@ export default function SoloSetupGuide() {
           The solo setup is great for people with 95 <strong>Thieving</strong>, or higher. Or mobile players that lag at densely populated worlds
         </div>
 
-        <ExplvMap
-          description='Knight spawn tile and where to trap'
-          centre={{ x: 2671, y: 3309, plane: 0 }}
-          zoom={9}
-          showControls={false}
-          showLabels={false}
-          height={250}
-          width={400}
-          polygons={[{
-            positions: polyAreaPoints,
-            color: '#0011ff',
-            fillOpacity: 0.2,
-          }]}
-          rectangles={[{
-            start: { x: 2669, y: 3298 },
-            end: { x: 2669, y: 3298 },
-            color: '#2bff00',
-            fillOpacity: 0.2,
-          }]}
-        />
-
         <div role="tablist" aria-label="Setup variant" style={tabStyles.list}>
           {variants.map((v) => {
             const isActive = v.id === active.id;
@@ -208,11 +192,16 @@ export default function SoloSetupGuide() {
 
         <div role="tabpanel" id={`panel-${active.id}`} aria-labelledby={`tab-${active.id}`}>
           <h2 style={gs.h2}>What you need</h2>
+          <hr style={gs.hr}/>
           <ul style={gs.ul}>
             {active.requirements.map((requirement, i) => (
               <li key={i} style={gs.li}>{requirement}</li>
             ))}
           </ul>
+
+          <h2 style={gs.h2}>Guide Sim</h2>
+          <hr style={gs.hr}/>
+          {active.setupSim}
 
           <h2 style={gs.h2}>Step-by-step guide</h2>
           <div style={gs.stepList}>
@@ -228,6 +217,7 @@ export default function SoloSetupGuide() {
           </div>
 
           <h2 style={gs.h2}>Tile packs</h2>
+          <hr style={gs.hr}/>
           <p>
             To import these tiles, it's recommended to use the <LinkPreview href='https://runelite.net/plugin-hub/show/tile-packs' style={gs.a}>Tile Packs</LinkPreview> plugin. They have a great guide on how to use it and how to add custom packs.
             <br />

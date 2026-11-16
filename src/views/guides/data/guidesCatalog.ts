@@ -72,6 +72,21 @@ export const other: Guide[] = [
   },
 ];
 
+export const advanced: Guide[] = [
+  {
+    href: '/guides/npc-movement',
+    title: 'NPC movement mechanics',
+    desc: 'A deep-dive into NPC movement mechanics and their implementations.',
+    meta: 'Information',
+  },
+  {
+    href: '/guides/markers',
+    title: 'Pickpocketing markers',
+    desc: 'An extensive list of radius markers and tile markers.',
+    meta: 'Information',
+  },
+];
+
 export const guides: Guides = {
   pickpocket: [...pickpocket],
   pickpocketSetup: [...pickpocketSetup],

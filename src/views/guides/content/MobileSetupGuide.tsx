@@ -94,12 +94,14 @@ export default function MobileSetupGuide() {
         </div>
 
         <h2 style={gs.h2}>What you need</h2>
+        <hr style={gs.hr}/>
         <ul style={gs.ul}>
           <li style={gs.li}>OSRS Mobile installed, logged into an account with 55+ Thieving.</li>
           <li style={gs.li}>Level 55 Thieving</li>
         </ul>
 
         <h2 style={gs.h2}>How to do it</h2>
+        <hr style={gs.hr}/>
         <div style={gs.stepList}>
           {steps.map((s, i) => (
             <div key={s.title} style={gs.step}>

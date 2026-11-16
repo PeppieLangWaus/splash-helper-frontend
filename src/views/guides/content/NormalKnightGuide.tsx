@@ -107,6 +107,7 @@ export default function NormalKnightGuide() {
         </div>
 
         <h2 style={gs.h2}>Requirements</h2>
+        <hr style={gs.hr}/>
         <ul style={gs.ul}>
           <li style={gs.li}>Be on the standard spellbook.</li>
           <li style={gs.li}>Runes to cast the spell of your choosing.</li>
@@ -115,12 +116,14 @@ export default function NormalKnightGuide() {
         </ul>
 
         <h2 style={gs.h2}>Gear & Inventory</h2>
+        <hr style={gs.hr}/>
         <div style={{ ...gs.row, alignItems: 'flex-start' }}>
           <GuideGearPanel mode='equipment' guideKey='normal-knight' />
           <GuideGearPanel mode='inventory' guideKey='normal-knight' />
         </div>
 
         <h2 style={gs.h2}>Step-by-step Guide</h2>
+        <hr style={gs.hr}/>
         <div style={gs.stepList}>
           {steps.map((s, i) => (
             <div key={s.title} style={gs.step}>
@@ -134,6 +137,7 @@ export default function NormalKnightGuide() {
         </div>
 
         <h2 style={gs.h2}>Keeping it going</h2>
+        <hr style={gs.hr}/>
         <p style={gs.p}>
           To keep splashing you need to do a few things. The first is resetting the combat idle timer every 20 minutes, 
           otherwise you stop splashing. You can do this by right clicking anywhere in the splashers' game client. <br />
@@ -156,6 +160,7 @@ export default function NormalKnightGuide() {
         </p>
 
         <h2 style={gs.h2}>Letting others pickpocket while you splash</h2>
+        <hr style={gs.hr}/>
         <p style={gs.p}>
           Once your knight is in place, and you'd like some company, you can join the <strong>Thievinghost</strong> Chat-channel <br /> where you can call out your world.
           Try to announce the world once, and then anytime someone asks for a world. 

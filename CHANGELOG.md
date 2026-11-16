@@ -10,6 +10,15 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-11-16
+### Added
+- Solo setup guide: each variant (Bind, Dragon spear, No requirements) has a "Guide Sim" section with an embedded simulator scene and the Tile Packs import buttons.
+- Guides: a catalog section for advanced guides (NPC movement mechanics, Pickpocketing markers).
+
+### Changed
+- Guides: section headings now have a divider line under them.
+- Solo setup guide: the static map is replaced by the Guide Sim.
+
 ## [0.54.0] - 2026-11-16
 ### Added
 - NPC walk simulator: a scene can be embedded in a guide as a read-only view with playback controls, the current step, a Reset view button and a Fullscreen link to the full viewer. Guides can show it with a copy button for Tile Packs imports.
