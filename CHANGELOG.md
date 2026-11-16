@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.55.2] - 2026-11-16
+### Fixed
+- Fix gaps and uneven corners on gear slot tiles at fractional display scales
+
 ## [0.55.1] - 2026-11-16
 ### Changed
 - Gear Picker: item icons in inventory slots are drawn 20% larger.

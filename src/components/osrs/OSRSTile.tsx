@@ -2,18 +2,9 @@ import type { CSSProperties, ReactNode } from 'react';
 import './OSRSTile.css';
 
 export interface RSTileAssets {
-  cornerWidth: number;
-  cornerHeight: number;
   borderThickness: number;
-  topLeft: string;
-  topRight: string;
-  bottomLeft: string;
-  bottomRight: string;
-  top: string;
-  bottom: string;
-  left: string;
-  right: string;
-  bg: string;
+  /** 9-slice sheet: corners of borderThickness, with the edge and background tiles between them. */
+  image: string;
 }
 
 export type OSRSTileType = 'gray' | 'red' | 'black';
@@ -54,23 +45,13 @@ export default function OSRSTile({ assets, content, type, width, height, sizeTyp
   const cssVars = {
     '--rt-border-thickness-x': `${(assets.borderThickness / preset.width) * 100}%`,
     '--rt-border-thickness-y': `${(assets.borderThickness / preset.height) * 100}%`,
-    '--rt-corner-width': `${(assets.cornerWidth / preset.width) * 100}%`,
-    '--rt-corner-height': `${(assets.cornerHeight / preset.height) * 100}%`,
+    '--rt-border-image': `url(${assets.image})`,
+    '--rt-border-slice': assets.borderThickness,
   } as CSSProperties;
 
   return (
     <div className={`osrs-tile osrs-tile--${type}`} style={{ ...cssVars, width: cssWidth, height: cssHeight }}>
-      <div className="osrs-tile__bg-container">
-        <div className="osrs-tile__bg" style={{ backgroundImage: `url(${assets.bg})` }} />
-        <div className="osrs-tile__border osrs-tile__border--top" style={{ backgroundImage: `url(${assets.top})` }} />
-        <div className="osrs-tile__border osrs-tile__border--bottom" style={{ backgroundImage: `url(${assets.bottom})` }} />
-        <div className="osrs-tile__border osrs-tile__border--left" style={{ backgroundImage: `url(${assets.left})` }} />
-        <div className="osrs-tile__border osrs-tile__border--right" style={{ backgroundImage: `url(${assets.right})` }} />
-        <div className="osrs-tile__corner osrs-tile__corner--tl" style={{ backgroundImage: `url(${assets.topLeft})` }} />
-        <div className="osrs-tile__corner osrs-tile__corner--tr" style={{ backgroundImage: `url(${assets.topRight})` }} />
-        <div className="osrs-tile__corner osrs-tile__corner--bl" style={{ backgroundImage: `url(${assets.bottomLeft})` }} />
-        <div className="osrs-tile__corner osrs-tile__corner--br" style={{ backgroundImage: `url(${assets.bottomRight})` }} />
-      </div>
+      <div className="osrs-tile__frame" />
       {contentType === 'equipment' && <div className="osrs-tile__equipment-icon">{content}</div>}
       {contentType === 'text' && <div className="osrs-tile__content">{content}</div>}
     </div>

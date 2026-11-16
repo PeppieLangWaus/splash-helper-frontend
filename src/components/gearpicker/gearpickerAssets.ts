@@ -37,21 +37,7 @@ export const PANEL_ASSETS_STEEL: RSPanelAssets = {
 };
 
 function slotTileAssets(dirName: 'grey' | 'red'): RSTileAssets {
-  const dir = `${TILE_BASE}/${dirName}`;
-  return {
-    cornerWidth: 6,
-    cornerHeight: 6,
-    borderThickness: 6,
-    topLeft: `${dir}/topLeft.png`,
-    topRight: `${dir}/topRight.png`,
-    bottomLeft: `${dir}/bottomLeft.png`,
-    bottomRight: `${dir}/bottomRight.png`,
-    top: `${dir}/top.png`,
-    bottom: `${dir}/bottom.png`,
-    left: `${dir}/left.png`,
-    right: `${dir}/right.png`,
-    bg: `${dir}/bg.png`,
-  };
+  return { borderThickness: 6, image: `${TILE_BASE}/${dirName}/tile.png` };
 }
 
 export const TILE_ASSETS = {
