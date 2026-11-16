@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.55.1] - 2026-11-16
+### Changed
+- Gear Picker: item icons in inventory slots are drawn 20% larger.
+
 ## [0.55.0] - 2026-11-16
 ### Added
 - Solo setup guide: each variant (Bind, Dragon spear, No requirements) has a "Guide Sim" section with an embedded simulator scene and the Tile Packs import buttons.
