@@ -10,6 +10,12 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-11-16
+### Added
+- "Keep me logged in" option on the sign-in form, which stays signed in until 30 days without use.
+### Fixed
+- When a session token is no longer valid, you are now signed out and sent to the sign-in page with an explanation, instead of every page showing "Invalid or expired token".
+
 ## [0.35.7] - 2026-12-17
 ### Security
 - Run the container as the non-root `node` user instead of root.
