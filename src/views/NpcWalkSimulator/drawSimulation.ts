@@ -102,6 +102,8 @@ export interface SimulationView {
   selectedNpcIndex: number;
   targetTile: Tile | null;
   map: MapLayer | null;
+  /** Tile grid lines are drawn unless this is `false`. */
+  showGridLines?: boolean;
   obstacleStyle: ObstacleStyle;
   viewport: WorldViewport;
   zoom: number;
@@ -158,7 +160,7 @@ export function drawSimulation(ctx: CanvasRenderingContext2D, view: SimulationVi
   }
 
   if (view.showHeatmap && view.heatmap) drawHeatmap(ctx, view.heatmap);
-  drawGridLines(ctx, view, regions);
+  if (view.showGridLines !== false) drawGridLines(ctx, view, regions);
 
   ctx.fillStyle = view.obstacleStyle.fill;
   for (const obstacle of setup.blockedTiles) ctx.fillRect(left(obstacle), top(obstacle), CELL_SIZE, CELL_SIZE);

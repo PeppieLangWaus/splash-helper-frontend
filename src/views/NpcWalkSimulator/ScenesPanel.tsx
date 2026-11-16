@@ -145,7 +145,7 @@ export default function ScenesPanel({ encodedScene, currentScene, onCurrentScene
         <>
           <Field
             label="Guide name"
-            help="Lowercase letters, numbers and dashes. A guide scene is public and is served at /tools/npc-walk/guide-scene/<name>, which stays the same as you update it."
+            help="Lowercase letters, numbers and dashes. A guide scene is public and is served at /tools/simulator/guide-scene/<name>, which stays the same as you update it."
           >
             <input
               type="text"

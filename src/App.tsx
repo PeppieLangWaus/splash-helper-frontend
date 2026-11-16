@@ -16,6 +16,7 @@ import TermsOfServiceView from './views/TermsOfServiceView';
 import PrivacyPolicyView from './views/PrivacyPolicyView';
 import GearPickerView from './views/GearPickerView';
 import NpcWalkSimulatorView from './views/NpcWalkSimulator/NpcWalkSimulatorView';
+import { isEmbedLocation } from './views/NpcWalkSimulator/embedView';
 import GuidesView from './views/guides/content/GuidesView';
 import NormalKnightGuide from './views/guides/content/NormalKnightGuide';
 import StickyKnightGuide from './views/guides/content/StickyKnightGuide';
@@ -41,7 +42,7 @@ type View =
   | { name: 'dev' }
   | { name: 'gear' }
   | { name: 'gear-shared'; slug: string }
-  | { name: 'npc-walk'; guideName?: string; readOnly?: boolean };
+  | { name: 'simulator'; guideName?: string; readOnly?: boolean };
 
 function viewToPath(view: View): string {
   switch (view.name) {
@@ -56,9 +57,9 @@ function viewToPath(view: View): string {
     case 'dev': return '/dev';
     case 'gear': return '/gear';
     case 'gear-shared': return `/gear/${encodeURIComponent(view.slug)}`;
-    case 'npc-walk':
+    case 'simulator':
       if (view.readOnly) return window.location.pathname;
-      return view.guideName ? `/tools/npc-walk/guide-scene/${encodeURIComponent(view.guideName)}` : '/tools/npc-walk';
+      return view.guideName ? `/tools/simulator/guide-scene/${encodeURIComponent(view.guideName)}` : '/tools/simulator';
   }
 }
 
@@ -69,13 +70,13 @@ function pathToView(pathname: string): View {
   const gearSharedMatch = pathname.match(/^\/gear\/([^/]+)\/?$/);
   if (gearSharedMatch) return { name: 'gear-shared', slug: decodeURIComponent(gearSharedMatch[1]) };
 
-  const viewGuideMatch = pathname.match(/^\/tools\/npc-walk\/view\/guide\/([^/]+)\/?$/);
-  if (viewGuideMatch) return { name: 'npc-walk', guideName: decodeURIComponent(viewGuideMatch[1]), readOnly: true };
+  const viewGuideMatch = pathname.match(/^\/tools\/(?:simulator|npc-walk)\/view\/guide\/([^/]+)\/?$/);
+  if (viewGuideMatch) return { name: 'simulator', guideName: decodeURIComponent(viewGuideMatch[1]), readOnly: true };
 
-  if (/^\/tools\/npc-walk\/view\/[^/]+\/?$/.test(pathname)) return { name: 'npc-walk', readOnly: true };
+  if (/^\/tools\/(?:simulator|npc-walk)\/view\/[^/]+\/?$/.test(pathname)) return { name: 'simulator', readOnly: true };
 
-  const guideSceneMatch = pathname.match(/^\/tools\/npc-walk\/guide-scene\/([^/]+)\/?$/);
-  if (guideSceneMatch) return { name: 'npc-walk', guideName: decodeURIComponent(guideSceneMatch[1]) };
+  const guideSceneMatch = pathname.match(/^\/tools\/(?:simulator|npc-walk)\/guide-scene\/([^/]+)\/?$/);
+  if (guideSceneMatch) return { name: 'simulator', guideName: decodeURIComponent(guideSceneMatch[1]) };
 
   switch (pathname) {
     case '/login': return { name: 'login' };
@@ -86,7 +87,8 @@ function pathToView(pathname: string): View {
     case '/bot': return { name: 'bot' };
     case '/dev': return { name: 'dev' };
     case '/gear': return { name: 'gear' };
-    case '/tools/npc-walk': return { name: 'npc-walk' };
+    case '/tools/simulator':
+    case '/tools/npc-walk': return { name: 'simulator' };
     default: return { name: 'active' };
   }
 }
@@ -142,7 +144,17 @@ function introForView(view: View) {
           member accounts, opens tickets, and keeps a live embed of who's splashing in your community.
         </>
       );
-    case 'npc-walk':
+    case 'gear':
+    case 'gear-shared':
+      return (
+        <>
+          Plan an <strong>equipment and inventory loadout</strong> for splashing: pick items for each slot and your
+          inventory, and see the total <strong>bonuses, cost</strong> and whether the setup is{' '}
+          <strong>splash-safe</strong> (a Magic Attack bonus low enough that your spell is guaranteed to miss). Save
+          loadouts to your account, or share one with a link.
+        </>
+      );
+    case 'simulator':
       return (
         <>
           This <strong>simulates how an OSRS NPC walks around its spawn</strong>, such as a Knight of Ardougne, and how it reacts
@@ -158,6 +170,23 @@ function introForView(view: View) {
       return null;
   }
 }
+
+function guidePageForPath(pathname: string) {
+  switch (pathname) {
+    case '/guides': return <GuidesView />;
+    case '/guides/normal-knight-setup': return <NormalKnightGuide />;
+    case '/guides/sticky-knight-setup': return <StickyKnightGuide />;
+    case '/guides/splash-helper-plugin': return <PluginGuide />;
+    case '/guides/pickpocketing': return <PickpocketGuide />;
+    case '/guides/optimal-setup': return <OptimalSetupGuide />;
+    case '/guides/mobile-setup': return <MobileSetupGuide />;
+    case '/guides/solo-setup': return <SoloSetupGuide />;
+    case '/guides/chat-commands': return <ChatCommandsGuide />;
+    default: return null;
+  }
+}
+
+const SHOW_DISCORD_BOT_LINK = false;
 
 const nav = {
   wrapper: {
@@ -239,21 +268,137 @@ function AppInner() {
     return new URLSearchParams(window.location.search).get('token');
   });
 
+  const renderNav = (activeName: View['name'] | 'guides') => (
+    <nav className={`main-nav${activeName === 'guides' ? ' main-nav--full-width' : ''}`} style={nav.wrapper}>
+      <div className='logo-container'>
+        <span style={nav.brand}>{getBrandName()}</span>
+      </div>
+      <div className='nav-items'>
+        <button
+          style={nav.btn(activeName === 'active')}
+          onClick={() => navigate({ name: 'active' })}
+          type="button"
+        >
+          Active
+        </button>
+        <button
+          style={nav.btn(activeName === 'gear' || activeName === 'gear-shared')}
+          onClick={() => navigate({ name: 'gear' })}
+          type="button"
+        >
+          Gear Picker
+        </button>
+        <button
+          style={nav.btn(activeName === 'simulator')}
+          onClick={() => navigate({ name: 'simulator' })}
+          type="button"
+        >
+          Simulator
+        </button>
+        {user && (
+          <button
+            style={nav.btn(activeName === 'user')}
+            onClick={() => navigate({ name: 'user', username: user.username })}
+            type="button"
+          >
+            Sessions
+          </button>
+        )}
+        {user && (
+          <button
+            style={nav.btn(activeName === 'community')}
+            onClick={() => navigate({ name: 'community' })}
+            type="button"
+          >
+            Communities
+          </button>
+        )}
+        {user?.isAdmin && (
+          <button
+            style={nav.btn(activeName === 'admin')}
+            onClick={() => navigate({ name: 'admin' })}
+            type="button"
+          >
+            Admin
+          </button>
+        )}
+        {user && (
+          <button
+            style={nav.btn(activeName === 'settings')}
+            onClick={() => navigate({ name: 'settings' })}
+            type="button"
+          >
+            Account
+          </button>
+        )}
+        {SHOW_DISCORD_BOT_LINK && (
+          <button
+            style={nav.btn(activeName === 'bot')}
+            onClick={() => navigate({ name: 'bot' })}
+            type="button"
+          >
+            Discord Bot
+          </button>
+        )}
+        <a href="/guides" style={{ ...nav.btn(activeName === 'guides'), textDecoration: 'none', display: 'inline-block' }}>
+          Guides
+        </a>
+        {import.meta.env.DEV && (
+          <button
+            style={nav.btn(activeName === 'dev')}
+            onClick={() => navigate({ name: 'dev' })}
+            type="button"
+          >
+            Dev
+          </button>
+        )}
+      </div>
+
+      <div style={nav.right}>
+        {user ? (
+          <>
+            <span style={nav.username}>{user.username}</span>
+            <button
+              style={nav.logoutBtn}
+              type="button"
+              onClick={() => { logout(); navigate({ name: 'active' }); }}
+            >
+              Sign out
+            </button>
+          </>
+        ) : (
+          <button
+            style={nav.btn(false)}
+            type="button"
+            onClick={() => navigate({ name: 'login' })}
+          >
+            Sign in
+          </button>
+        )}
+      </div>
+    </nav>
+  );
+
   if (window.location.pathname === '/terms') return <TermsOfServiceView />;
   if (window.location.pathname === '/privacy') return <PrivacyPolicyView />;
-  if (window.location.pathname === '/guides') return <GuidesView />;
-  if (window.location.pathname === '/guides/normal-knight-setup') return <NormalKnightGuide />;
-  if (window.location.pathname === '/guides/sticky-knight-setup') return <StickyKnightGuide />;
-  if (window.location.pathname === '/guides/splash-helper-plugin') return <PluginGuide />;
-  if (window.location.pathname === '/guides/pickpocketing') return <PickpocketGuide />;
-  if (window.location.pathname === '/guides/optimal-setup') return <OptimalSetupGuide />;
-  if (window.location.pathname === '/guides/mobile-setup') return <MobileSetupGuide />;
-  if (window.location.pathname === '/guides/solo-setup') return <SoloSetupGuide />;
-  if (window.location.pathname === '/guides/chat-commands') return <ChatCommandsGuide />;
+  const guidePage = guidePageForPath(window.location.pathname);
+  if (guidePage) {
+    return (
+      <div style={{ minHeight: '100vh', background: colors.bg }}>
+        {renderNav('guides')}
+        {guidePage}
+      </div>
+    );
+  }
 
   if (window.location.pathname === '/guide') {
     history.replaceState(null, '', '/guides/pickpocketing');
-    return <PickpocketGuide />;
+    return (
+      <div style={{ minHeight: '100vh', background: colors.bg }}>
+        {renderNav('guides')}
+        <PickpocketGuide />
+      </div>
+    );
   }
 
   if (setupToken) {
@@ -307,116 +452,15 @@ function AppInner() {
     );
   }
 
+  if (view.name === 'simulator' && view.readOnly && isEmbedLocation()) {
+    return <NpcWalkSimulatorView readOnly embedded />;
+  }
+
   return (
     <div style={{ minHeight: '100vh', background: colors.bg }}>
-      <nav className="main-nav" style={nav.wrapper}>
-        <div className='logo-container'>
-          <span style={nav.brand}>{getBrandName()}</span>
-        </div>
-        <div className='nav-items'>
-          <button
-            style={nav.btn(view.name === 'active')}
-            onClick={() => navigate({ name: 'active' })}
-            type="button"
-          >
-            Active
-          </button>
-          <button
-            style={nav.btn(view.name === 'gear' || view.name === 'gear-shared')}
-            onClick={() => navigate({ name: 'gear' })}
-            type="button"
-          >
-            Gear Picker
-          </button>
-          <button
-            style={nav.btn(view.name === 'npc-walk')}
-            onClick={() => navigate({ name: 'npc-walk' })}
-            type="button"
-          >
-            NPC Walk
-          </button>
-          {user && (
-            <button
-              style={nav.btn(view.name === 'user')}
-              onClick={() => navigate({ name: 'user', username: user.username })}
-              type="button"
-            >
-              Sessions
-            </button>
-          )}
-          {user && (
-            <button
-              style={nav.btn(view.name === 'community')}
-              onClick={() => navigate({ name: 'community' })}
-              type="button"
-            >
-              Communities
-            </button>
-          )}
-          {user?.isAdmin && (
-            <button
-              style={nav.btn(view.name === 'admin')}
-              onClick={() => navigate({ name: 'admin' })}
-              type="button"
-            >
-              Admin
-            </button>
-          )}
-          {user && (
-            <button
-              style={nav.btn(view.name === 'settings')}
-              onClick={() => navigate({ name: 'settings' })}
-              type="button"
-            >
-              Account
-            </button>
-          )}
-          <button
-            style={nav.btn(view.name === 'bot')}
-            onClick={() => navigate({ name: 'bot' })}
-            type="button"
-          >
-            Discord Bot
-          </button>
-          <a href="/guides" style={{ ...nav.btn(false), textDecoration: 'none', display: 'inline-block' }}>
-            Guides
-          </a>
-          {import.meta.env.DEV && (
-            <button
-              style={nav.btn(view.name === 'dev')}
-              onClick={() => navigate({ name: 'dev' })}
-              type="button"
-            >
-              Dev
-            </button>
-          )}
-        </div>
+      {renderNav(view.name)}
 
-        <div style={nav.right}>
-          {user ? (
-            <>
-              <span style={nav.username}>{user.username}</span>
-              <button
-                style={nav.logoutBtn}
-                type="button"
-                onClick={() => { logout(); navigate({ name: 'active' }); }}
-              >
-                Sign out
-              </button>
-            </>
-          ) : (
-            <button
-              style={nav.btn(false)}
-              type="button"
-              onClick={() => navigate({ name: 'login' })}
-            >
-              Sign in
-            </button>
-          )}
-        </div>
-      </nav>
-
-      {!(view.name === 'npc-walk' && view.readOnly) && introForView(view) && <InfoCorner key={view.name}>{introForView(view)}</InfoCorner>}
+      {!(view.name === 'simulator' && view.readOnly) && introForView(view) && <InfoCorner key={view.name}>{introForView(view)}</InfoCorner>}
 
       {view.name === 'active' && (
         <AllSplashersView onSelectUser={(username) => navigate({ name: 'user', username })} />
@@ -437,7 +481,7 @@ function AppInner() {
       {view.name === 'dev' && <DevSessionsPanel />}
       {view.name === 'gear' && <GearPickerView />}
       {view.name === 'gear-shared' && <GearPickerView initialSlug={view.slug} readOnly />}
-      {view.name === 'npc-walk' && <NpcWalkSimulatorView readOnly={view.readOnly} />}
+      {view.name === 'simulator' && <NpcWalkSimulatorView readOnly={view.readOnly} />}
     </div>
   );
 }

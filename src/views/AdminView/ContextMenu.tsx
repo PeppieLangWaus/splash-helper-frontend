@@ -36,7 +36,7 @@ export function useContextMenu() {
   }, [state]);
 
   const menu = state ? (
-    <div style={{ position: 'fixed', top: state.y, left: state.x, zIndex: 1000 }}>
+    <div style={{ position: 'fixed', top: state.y, left: state.x, zIndex: 1000 }} onMouseDown={(e) => e.stopPropagation()}>
       <MenuList items={state.items} onRequestClose={close} />
     </div>
   ) : null;

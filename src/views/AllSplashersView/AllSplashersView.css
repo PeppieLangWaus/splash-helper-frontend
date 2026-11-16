@@ -27,6 +27,17 @@
 
 }
 
+.main-nav--full-width {
+    margin-left: 0;
+    padding-left: 10rem !important;
+}
+
+.main-nav--full-width .logo-container {
+    top: 0;
+    height: 56px;
+    padding-top: 14px;
+}
+
 .all-splashers-header {
     display: flex;
     align-items: center;

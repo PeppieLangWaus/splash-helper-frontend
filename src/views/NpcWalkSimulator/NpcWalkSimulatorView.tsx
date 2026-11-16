@@ -30,6 +30,8 @@ import ShortcutsList from './ShortcutsList';
 import { hasToolSettings } from './toolSettingsVisibility';
 import TimeControls from './TimeControls';
 import { GUIDE_SIDEBAR_WIDTH, GUIDE_VIEW_INSETS, guideControlsColumnStyle, guideMapPanelStyle, guideStepsPanelStyle } from './barStyles';
+import EmbedControls from './EmbedControls';
+import { EMBED_VIEW_INSETS, fullViewerHref, zoomedInBounds } from './embedView';
 import ToolSettings from './ToolSettings';
 import type { DoorSwingChoice } from './ToolSettings';
 import { HelpTip, NumberField, ToggleSwitch } from './settingsFields';
@@ -326,9 +328,11 @@ function describeTickSummary(summary: TickSummary | null): string {
 
 interface Props {
   readOnly?: boolean;
+  /** Lays the read-only view out for an iframe inside a guide: no nav offset, minimal controls and a link to the full viewer. */
+  embedded?: boolean;
 }
 
-export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
+export default function NpcWalkSimulatorView({ readOnly = false, embedded = false }: Props) {
   useLockedPageScroll();
   const navBottom = useNavBottom();
 
@@ -1495,6 +1499,97 @@ export default function NpcWalkSimulatorView({ readOnly = false }: Props) {
   if (seenGuideView !== readOnlyGuideView) {
     setSeenGuideView(readOnlyGuideView);
     if (readOnly) setCamera(null);
+  }
+
+  if (readOnly && embedded) {
+    const activeIndex = activeStepIndex(steps, simulation.tick);
+    return (
+      <div style={{ position: 'fixed', inset: 0, overflow: 'hidden', background: colors.bg, color: colors.text }}>
+        <SimulatorCanvas
+          key={openedSceneCount}
+          motion={motion?.tick === simulation.tick ? motion : null}
+          top={viewTop}
+          frame={frame}
+          focusBounds={zoomedInBounds(guideViewBounds(readOnlyGuideView, focusTileBounds(setup), simulation.players))}
+          insets={EMBED_VIEW_INSETS}
+          transitionKey={readOnlyGuideView}
+          freezeCameraOnClick={false}
+          camera={camera}
+          onCameraChange={setCamera}
+          onPointerTarget={() => {}}
+          onPointerRelease={() => {}}
+          onHoverTarget={(target) => setHoverTarget((previous) => (sameHoverTarget(previous, target) ? previous : target))}
+          isBrushTool={false}
+          onBrushPreview={() => {}}
+          onBrushCommit={() => {}}
+          view={{
+            simulation,
+            setup,
+            heatmap: null,
+            showHeatmap: false,
+            showBlockFlags: sceneDisplay.showBlockFlags,
+            showPlayerPaths: sceneDisplay.showPlayerPaths,
+            showPlayerClicks: true,
+            npcOverlays: sceneDisplay.npcOverlays,
+            selection: [],
+            marquee: null,
+            selectedPlayerId: null,
+            brushPreview: EMPTY_BRUSH_LINE,
+            brushPreviewKind: 'wall',
+            brushPreviewLow: false,
+            doorSwing,
+            diagonalSwing,
+            hoverEdge: null,
+            hoverDiagonal: null,
+            pillarHoverPreview: null,
+            obstacleHoverTile: null,
+            hoverTile: hoverTarget?.tile ?? null,
+            selectedNpcIndex: activeNpcIndex,
+            targetTile,
+            showGridLines: false,
+            map: sceneDisplay.showMap ? { anchor: initialDisplay.map.anchor, icons: mapSettings.icons } : null,
+          }}
+        />
+        {sceneLoadFailed && (
+          <div style={{ position: 'absolute', top: 12, left: 12 }}>
+            <Hint>This scene could not be opened; the link may be wrong, private or deleted.</Hint>
+          </div>
+        )}
+        <div style={{ position: 'absolute', top: 12, right: 12, display: 'flex', gap: '0.5rem' }}>
+          {camera !== null && (
+            <button type="button" style={buttonStyle(false)} onClick={() => setCamera(null)}>
+              Reset view
+            </button>
+          )}
+          <a
+            href={fullViewerHref()}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open in the full viewer"
+            style={{ ...buttonStyle(false), display: 'inline-flex', alignItems: 'center', gap: '0.3rem', textDecoration: 'none' }}
+          >
+            <MaterialIcon name="fullscreen" size={18} />
+            Fullscreen
+          </a>
+        </div>
+        <div style={{ position: 'absolute', left: 0, right: 0, bottom: 6, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
+          <EmbedControls
+            isPlaying={isPlaying}
+            tick={simulation.tick}
+            activeStep={activeIndex >= 0 ? { number: activeIndex + 1, text: steps[activeIndex].text } : null}
+            canStepBack={rewindDepth > 0}
+            canStepToPreviousGuideStep={previousStepTick(steps, simulation.tick) !== null}
+            canStepToNextGuideStep={nextStepTick(steps, simulation.tick) !== null}
+            onTogglePlaying={() => setIsPlaying((previous) => !previous)}
+            onStep={stepOnce}
+            onStepBack={stepBack}
+            onPreviousGuideStep={stepToPreviousGuideStep}
+            onNextGuideStep={stepToNextGuideStep}
+            onReset={resetRun}
+          />
+        </div>
+      </div>
+    );
   }
 
   if (readOnly) {

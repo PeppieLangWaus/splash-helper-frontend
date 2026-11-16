@@ -10,6 +10,15 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-11-16
+### Added
+- NPC walk simulator: a scene can be embedded in a guide as a read-only view with playback controls, the current step, a Reset view button and a Fullscreen link to the full viewer. Guides can show it with a copy button for Tile Packs imports.
+
+### Changed
+- NPC walk simulator: the simulator now lives at `/tools/simulator` (the nav button reads Simulator). Old `/tools/npc-walk` links keep working.
+- Guide pages now show the site navigation bar, and the Discord Bot link is hidden for now.
+- The Gear Picker page has an intro describing the tool.
+
 ## [0.53.0] - 2026-11-16
 ### Added
 - NPC walk simulator: step descriptions can be styled. `[1]` or `[NE]` shows a tile marker, and `**bold**`, `*italic*` and `__underline__` format the text, in the step picker and the read-only view. The Steps panel's help explains the syntax.

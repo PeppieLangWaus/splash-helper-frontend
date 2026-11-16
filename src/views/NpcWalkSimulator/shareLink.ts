@@ -1239,9 +1239,9 @@ export function readSharedStateFromLocation(): SharedState | null {
   return encoded ? decodeSharedState(encoded) : null;
 }
 
-const VIEW_SCENE_PATH = /^\/tools\/npc-walk\/view\/([^/]+)\/?$/;
-const GUIDE_SCENE_PATH = /^\/tools\/npc-walk\/guide-scene\/([^/]+)\/?$/;
-const VIEW_GUIDE_SCENE_PATH = /^\/tools\/npc-walk\/view\/guide\/([^/]+)\/?$/;
+const VIEW_SCENE_PATH = /^\/tools\/(?:simulator|npc-walk)\/view\/([^/]+)\/?$/;
+const GUIDE_SCENE_PATH = /^\/tools\/(?:simulator|npc-walk)\/guide-scene\/([^/]+)\/?$/;
+const VIEW_GUIDE_SCENE_PATH = /^\/tools\/(?:simulator|npc-walk)\/view\/guide\/([^/]+)\/?$/;
 
 export function readSceneIdFromLocation(): string | null {
   const match = window.location.pathname.match(VIEW_SCENE_PATH);
@@ -1257,8 +1257,8 @@ export function readGuideNameFromLocation(): string | null {
 /** The view-only page of a saved scene or guide scene, which shows just the time controls and the guide steps. */
 export function viewPathOf(target: { sceneId: string } | { guideName: string }): string {
   return 'guideName' in target
-    ? `/tools/npc-walk/view/guide/${encodeURIComponent(target.guideName)}`
-    : `/tools/npc-walk/view/${encodeURIComponent(target.sceneId)}`;
+    ? `/tools/simulator/view/guide/${encodeURIComponent(target.guideName)}`
+    : `/tools/simulator/view/${encodeURIComponent(target.sceneId)}`;
 }
 
 export function isViewPath(pathname: string): boolean {

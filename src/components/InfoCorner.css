@@ -1,6 +1,6 @@
 
 .info-corner {
-    position: fixed;
+    position: absolute;
     top: 56px; 
     left: 0;
     z-index: 40;
