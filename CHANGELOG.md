@@ -10,6 +10,13 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-11-16
+### Added
+- NPC walk simulator: step descriptions can be styled. `[1]` or `[NE]` shows a tile marker, and `**bold**`, `*italic*` and `__underline__` format the text, in the step picker and the read-only view. The Steps panel's help explains the syntax.
+
+### Changed
+- NPC walk simulator: a step description can now be up to 200 characters long (was 120).
+
 ## [0.52.0] - 2026-11-10
 ### Added
 - NPC walk simulator: player actions in the sequence are drawn as red (interactable) or yellow (ground) click markers, binding spells show their Bind, Snare and Entangle icons, NPCs have Static, Default and Knight presets, there is a sequencer menu for ordering actions, and NPCs and players now turn to face where they are heading and move smoothly between tiles.

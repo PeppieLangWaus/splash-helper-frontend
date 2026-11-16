@@ -1,7 +1,7 @@
 import type { GuideView } from './guideView';
 
 export const MAX_STEPS = 50;
-export const MAX_STEP_TEXT_LENGTH = 120;
+export const MAX_STEP_TEXT_LENGTH = 200;
 export const MAX_STEP_TICK = 1_000_000;
 
 export interface SceneStep {

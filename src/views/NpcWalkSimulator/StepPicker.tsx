@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { colors, fontSerif } from '../../theme';
 import type { SceneStep } from './sceneSteps';
+import StepText from './StepText';
 
 const ROW_HEIGHT = 44;
 const PAST_ROWS_SHOWN = 2;
@@ -108,7 +109,7 @@ export default function StepPicker({ steps, activeIndex: runIndex, onSelectStep 
           onClick={() => onSelectStep(step)}
         >
           <span style={{ width: 24, flexShrink: 0, color: colors.accentText, fontVariantNumeric: 'tabular-nums' }}>{index + 1}.</span>
-          <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{step.text || 'Untitled step'}</span>
+          <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{step.text ? <StepText text={step.text} /> : 'Untitled step'}</span>
         </button>
       ))}
     </div>

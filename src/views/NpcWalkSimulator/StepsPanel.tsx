@@ -182,7 +182,15 @@ export default function StepsPanel({
 
   return (
     <>
-      <SectionTitle help="Steps show in the view-only link of this scene as a picker next to the time controls. Each starts at a tick and stays active until the next one starts. A step can also move the camera: it glides to that step's view when the step starts.">
+      <SectionTitle
+        help={
+          <>
+            Steps show in the view-only link of this scene as a picker next to the time controls. Each starts at a tick and stays active until the next one starts. A step can also move the camera: it glides to that step's view when the step starts.
+            <br />
+            Style a description with <code>[1]</code> or <code>[NE]</code> for a tile marker, <code>**bold**</code>, <code>*italic*</code> and <code>__underline__</code>.
+          </>
+        }
+      >
         Steps
       </SectionTitle>
       {steps.map((step, index) => (
