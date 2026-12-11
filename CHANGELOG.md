@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.35.6] - 2026-12-11
+### Security
+- Move the Docker image to Node 24 and apply Alpine package updates at build time, because Node 20 is end of life and its image no longer gets OpenSSL fixes.
+
 ## [0.35.5] - 2026-11-15
 ### Fixed
 - Drop the CI workflow's `npm test` step — there's no test script or test runner in this project, so it failed every run with "Missing script: test".
