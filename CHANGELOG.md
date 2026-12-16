@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.35.7] - 2026-12-17
+### Security
+- Run the container as the non-root `node` user instead of root.
+
 ## [0.35.6] - 2026-12-11
 ### Security
 - Move the Docker image to Node 24 and apply Alpine package updates at build time, because Node 20 is end of life and its image no longer gets OpenSSL fixes.
