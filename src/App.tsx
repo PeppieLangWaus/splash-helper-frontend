@@ -49,12 +49,15 @@ function viewToPath(view: View): string {
   }
 }
 
+// The Gear Picker ships with the guides; its backend routes are not released yet.
+const GEAR_PICKER_ENABLED = import.meta.env.DEV;
+
 function pathToView(pathname: string): View {
   const sessionsMatch = pathname.match(/^\/sessions\/([^/]+)\/?$/);
   if (sessionsMatch) return { name: 'user', username: decodeURIComponent(sessionsMatch[1]) };
 
   const gearSharedMatch = pathname.match(/^\/gear\/([^/]+)\/?$/);
-  if (gearSharedMatch) return { name: 'gear-shared', slug: decodeURIComponent(gearSharedMatch[1]) };
+  if (GEAR_PICKER_ENABLED && gearSharedMatch) return { name: 'gear-shared', slug: decodeURIComponent(gearSharedMatch[1]) };
 
   switch (pathname) {
     case '/login': return { name: 'login' };
@@ -64,7 +67,7 @@ function pathToView(pathname: string): View {
     case '/account': return { name: 'settings' };
     case '/bot': return { name: 'bot' };
     case '/dev': return { name: 'dev' };
-    case '/gear': return { name: 'gear' };
+    case '/gear': return { name: GEAR_PICKER_ENABLED ? 'gear' : 'active' };
     default: return { name: 'active' };
   }
 }
@@ -225,13 +228,15 @@ function AppInner() {
         >
           Active
         </button>
-        <button
-          style={nav.btn(view.name === 'gear' || view.name === 'gear-shared')}
-          onClick={() => navigate({ name: 'gear' })}
-          type="button"
-        >
-          Gear Picker
-        </button>
+        {GEAR_PICKER_ENABLED && (
+          <button
+            style={nav.btn(view.name === 'gear' || view.name === 'gear-shared')}
+            onClick={() => navigate({ name: 'gear' })}
+            type="button"
+          >
+            Gear Picker
+          </button>
+        )}
         {user && (
           <button
             style={nav.btn(view.name === 'user')}

@@ -10,6 +10,10 @@ every version after it are real.
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-19
+### Fixed
+- The Gear Picker is hidden on the live site until it releases together with the guides, instead of showing a page that could not load its data.
+
 ## [0.36.0] - 2026-11-16
 ### Added
 - "Keep me logged in" option on the sign-in form, which stays signed in until 30 days without use.
