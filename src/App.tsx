@@ -115,7 +115,7 @@ const nav = {
 } as const;
 
 function AppInner() {
-  const { user, logout } = useAuth();
+  const { user, logout, sessionExpired } = useAuth();
   // Initialize from the current URL (not always 'active') so a hard refresh stays put.
   const [view, setView] = useState<View>(() => pathToView(window.location.pathname));
 
@@ -199,7 +199,7 @@ function AppInner() {
     );
   }
 
-  if (view.name === 'login') {
+  if (view.name === 'login' || sessionExpired) {
     return (
       <LoginView
         onSuccess={() => navigate({ name: 'active' })}

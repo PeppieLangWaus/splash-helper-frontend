@@ -54,6 +54,15 @@ const s = {
     color: colors.dangerText,
     fontSize: '0.875rem',
   },
+  checkboxLabel: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.5rem',
+    marginBottom: '1rem',
+    fontSize: '0.875rem',
+    color: colors.textMuted,
+    cursor: 'pointer',
+  },
   forgotBtn: {
     display: 'block',
     marginTop: '0.85rem',
@@ -73,9 +82,10 @@ interface Props {
 }
 
 export default function LoginView({ onSuccess, onForgotPassword }: Props) {
-  const { login } = useAuth();
+  const { login, sessionExpired } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [keepLoggedIn, setKeepLoggedIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -84,7 +94,7 @@ export default function LoginView({ onSuccess, onForgotPassword }: Props) {
     setError(null);
     setLoading(true);
     try {
-      await login(username, password);
+      await login(username, password, keepLoggedIn);
       onSuccess?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
@@ -97,6 +107,7 @@ export default function LoginView({ onSuccess, onForgotPassword }: Props) {
     <div style={s.wrapper}>
       <div style={s.card}>
         <h1 style={s.heading}>Sign in</h1>
+        {sessionExpired && !error && <div style={s.errorBox}>Your session has expired. Please sign in again.</div>}
         {error && <div style={s.errorBox}>{error}</div>}
         <form onSubmit={handleSubmit} noValidate>
           <label style={s.label} htmlFor="login-username">Username</label>
@@ -119,6 +130,10 @@ export default function LoginView({ onSuccess, onForgotPassword }: Props) {
             onChange={(e) => setPassword(e.target.value)}
             required
           />
+          <label style={s.checkboxLabel}>
+            <input type="checkbox" checked={keepLoggedIn} onChange={(e) => setKeepLoggedIn(e.target.checked)} />
+            Keep me logged in
+          </label>
           <button
             type="submit"
             style={{ ...s.submitBtn, ...(loading || !username || !password ? s.submitBtnDisabled : {}) }}
